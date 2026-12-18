@@ -1,10 +1,10 @@
 {
   "$schema": "https://raw.githubusercontent.com/laurigates/claude-plugins/main/blueprint-plugin/schemas/manifest.schema.json",
-  "format_version": "3.3.0",
+  "format_version": "3.5.0",
   "created_at": "2026-03-05T00:00:00Z",
-  "updated_at": "2026-05-22T00:00:00Z",
+  "updated_at": "2026-12-14T06:04:15Z",
   "created_by": {
-    "blueprint_plugin": "3.29.0"
+    "blueprint_plugin": "3.52.7"
   },
   "project": {
     "name": "ScanSift",
@@ -33,7 +33,6 @@
     "has_adrs": true,
     "has_prps": true,
     "has_work_orders": true,
-    "has_ai_docs": true,
     "has_modular_rules": true,
     "has_feature_tracker": false,
     "has_document_detection": false,
@@ -192,6 +191,60 @@
         "Removed empty .claude/blueprints/ directory",
         "Classified as standalone blueprint (no monorepo workspaces)"
       ]
+    },
+    {
+      "from": "3.3.0",
+      "to": "3.5.0",
+      "date": "2026-12-14T06:04:15Z",
+      "changes": [
+        "Removed deprecated generated command .claude/commands/project-continue.md (auto-selected in non-interactive mode)",
+        "Added automation block, autonomy_level 0 (v3.4)",
+        "id_registry maintained by one engine (blueprint-autorun.sh --registry-reconcile) (v3.5)",
+        "Removed retired structure.has_ai_docs key"
+      ]
     }
-  ]
+  ],
+  "automation": {
+    "autonomy_level": 0,
+    "interaction_mode": "normal",
+    "work_orders": {
+      "auto_draft": false,
+      "auto_execute": false
+    }
+  },
+  "id_registry": {
+    "last_prd": 1,
+    "last_prp": 0,
+    "documents": {
+      "ADR-001": {
+        "path": "docs/adrs/0001-runtime-and-framework.md",
+        "title": "Runtime and Framework Selection (Bun + Fastify + React)",
+        "status": "Accepted",
+        "relates_to": [],
+        "github_issues": []
+      },
+      "ADR-002": {
+        "path": "docs/adrs/0002-image-processing-pipeline.md",
+        "title": "Image Processing Pipeline (Sharp + OpenCV.js + Tesseract.js)",
+        "status": "Accepted",
+        "relates_to": [],
+        "github_issues": []
+      },
+      "ADR-003": {
+        "path": "docs/adrs/0003-biome-toolchain.md",
+        "title": "Biome Toolchain (replacing ESLint + Prettier)",
+        "status": "Accepted",
+        "relates_to": [],
+        "github_issues": []
+      },
+      "PRD-001": {
+        "path": "docs/prds/scansift-mvp.md",
+        "title": "ScanSift Product Requirements",
+        "status": "Accepted",
+        "relates_to": [],
+        "github_issues": []
+      }
+    },
+    "github_issues": {}
+  }
 }
