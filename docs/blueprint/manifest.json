@@ -2,15 +2,12 @@
   "$schema": "https://raw.githubusercontent.com/laurigates/claude-plugins/main/blueprint-plugin/schemas/manifest.schema.json",
   "format_version": "3.5.0",
   "created_at": "2026-03-05T00:00:00Z",
-  "updated_at": "2026-12-14T06:04:15Z",
+  "updated_at": "2026-12-22T14:45:26Z",
   "created_by": {
     "blueprint_plugin": "3.52.7"
   },
   "project": {
     "name": "ScanSift",
-    "description": "Network-enabled batch photo scanning application for digitizing physical photo collections. Scans up to 4 photos at once from a flatbed scanner, auto-detects and crops individual photos, pairs fronts with backs, and extracts OCR metadata from photo backs.",
-    "repository": "https://github.com/laurigates/scansift",
-    "license": "MIT",
     "detected_stack": [
       "bun",
       "typescript",
@@ -39,51 +36,6 @@
     "claude_md_mode": "both",
     "generated_rules_path": ".claude/rules/"
   },
-  "documents": [
-    {
-      "id": "PRD-001",
-      "type": "prd",
-      "title": "ScanSift Product Requirements",
-      "file": "docs/prds/scansift-mvp.md",
-      "status": "Accepted",
-      "date": "2026-03-05"
-    },
-    {
-      "id": "PRD-001-longform",
-      "type": "prd",
-      "title": "PhotoScan MVP (original long-form PRD, source for PRD-001)",
-      "file": "docs/prds/photoscan-mvp-longform.md",
-      "status": "Accepted",
-      "date": "2026-03-05"
-    },
-    {
-      "id": "ADR-001",
-      "type": "adr",
-      "title": "Runtime and Framework Selection (Bun + Fastify + React)",
-      "file": "docs/adrs/0001-runtime-and-framework.md",
-      "status": "Accepted",
-      "date": "2026-03-05",
-      "domain": "runtime-and-framework"
-    },
-    {
-      "id": "ADR-002",
-      "type": "adr",
-      "title": "Image Processing Pipeline (Sharp + OpenCV.js + Tesseract.js)",
-      "file": "docs/adrs/0002-image-processing-pipeline.md",
-      "status": "Accepted",
-      "date": "2026-03-05",
-      "domain": "image-processing"
-    },
-    {
-      "id": "ADR-003",
-      "type": "adr",
-      "title": "Biome Toolchain (replacing ESLint + Prettier)",
-      "file": "docs/adrs/0003-biome-toolchain.md",
-      "status": "Accepted",
-      "date": "2026-03-05",
-      "domain": "build-tooling"
-    }
-  ],
   "generated": {
     "rules": {},
     "commands": {}
