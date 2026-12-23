@@ -126,8 +126,9 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # 5 turns ran out on PR #73 (error_max_turns, 4 permission denials)
-          # before any comment was posted.
-          claude_args: '--model haiku --max-turns 10 --allowedTools "Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr comment:*)"'
+          # before any comment was posted. With 10, PR #133 finished its review in
+          # 14 and 12 turns and the action failed the check for the overrun.
+          claude_args: '--model haiku --max-turns 25 --allowedTools "Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr comment:*)"'
           prompt: |
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.pull_request.number }}
