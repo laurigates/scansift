@@ -12,7 +12,7 @@
   <a href="https://github.com/laurigates/scansift/blob/main/LICENSE"><img src="https://img.shields.io/github/license/laurigates/scansift" alt="License"></a>
   <a href="https://github.com/laurigates/scansift"><img src="https://img.shields.io/github/stars/laurigates/scansift" alt="GitHub stars"></a>
   <img src="https://img.shields.io/badge/runtime-Bun-f9f1e1" alt="Bun">
-  <img src="https://img.shields.io/badge/TypeScript-5.3-blue" alt="TypeScript">
+  <img src="https://img.shields.io/badge/TypeScript-5.9-blue" alt="TypeScript">
 </p>
 
 ## Features
