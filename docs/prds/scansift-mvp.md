@@ -45,9 +45,9 @@ fronts by grid position, and OCR-processed to extract date metadata.
 |----|-------|----------|--------|
 | US-1.1 | Scan 4 photos at once on flatbed | P0 | ✅ Implemented |
 | US-1.2 | Trigger scan from mobile phone | P0 | ✅ Implemented |
-| US-1.3 | Scan fronts then backs, auto-pair by position | P0 | ✅ Implemented — position tolerance reaches real scans once the detector segments per photo (see FR-3.2) |
+| US-1.3 | Scan fronts then backs, auto-pair by position | P0 | ✅ Implemented |
 | US-1.4 | Real-time progress feedback with thumbnails | P0 | ✅ Implemented |
-| US-2.1 | Auto-crop and deskew detected photos | P0 | ⚠️ Partial — crop and deskew run on each detected region, but the detector returns the whole scan as one region (#58) |
+| US-2.1 | Auto-crop and deskew detected photos | P0 | ✅ Implemented — each detected photo is cropped and deskewed on its own, up to ±10° (FR-5.2) |
 | US-2.2 | Automatic contrast / white-balance enhancement | P1 | ✅ Implemented |
 | US-3.1 | OCR date extraction from photo backs | P1 | ✅ Implemented |
 | US-3.3 | Date-based folder organization, sidecar JSON | P1 | ✅ Implemented |
@@ -83,8 +83,8 @@ Any stage -> ERROR -> retry or skip
 | ID | Requirement | Status |
 |----|-------------|--------|
 | FR-2.1 | Detect 1-4 photos per flatbed scan | ✅ Implemented |
-| FR-2.2 | Use Canny edge detection + contour analysis (OpenCV.js) | ✅ Implemented |
-| FR-2.3 | Handle portrait and landscape orientations, rotation up to 45 deg | ✅ Implemented |
+| FR-2.2 | Detect photo edges in the scan | ✅ Implemented — Sobel edges and projection profiles on Sharp's raw pixels (`photo-detector.ts`); the planned OpenCV.js Canny and contour analysis was not used |
+| FR-2.3 | Handle portrait and landscape orientations, rotation up to 45 deg | ⚠️ Partial — both orientations work; detection finds axis-aligned regions only and deskew stops at ±10° |
 | FR-2.4 | Assign grid positions (top-left, top-right, bottom-left, bottom-right) | ✅ Implemented |
 | FR-2.5 | Output per-photo confidence score | ✅ Implemented |
 
@@ -229,19 +229,15 @@ requirements still need implementation work.
   OCR fails for a photo, the photo is saved without a date.
 - **Auto-deskew (FR-5.2) corrects one angle per detected region.**
   `src/server/processing/deskew.ts` estimates a skew of up to ±10° from each
-  crop and the orchestrator passes it to `enhancePhoto` as `rotation`. Until the
-  detector returns per-photo regions (#58) the crop is the whole scan, so photos
-  lying at different angles on one scan share a single estimate. The estimator
-  has been run on synthetic scans only, not on output from a real scanner.
+  crop and the orchestrator passes it to `enhancePhoto` as `rotation`. The
+  estimator has been run on synthetic scans only, not on output from a real
+  scanner.
+- **Rotation beyond ±10° (FR-2.3) is not handled.** The detector looks for
+  horizontal and vertical edges, so a photo lying at a larger angle is not
+  found as a rotated rectangle and is not straightened.
 - **2% crop margin (FR-5.1) is unimplemented.** `cropPhoto` in
   `src/server/processing/cropper.ts`, which the orchestrator calls for every
   detected photo, extracts the raw detected bounds with no inset/outset margin.
-- **Position-deviation tolerance (FR-3.2) has no effect on real scans yet.**
-  `pairPhotos` (`src/server/processing/pairing.ts`) pairs a back whose centre
-  is within 10% of the scan width and height of a front's. The detector
-  currently returns one region covering the whole scan (issue #58), so front
-  and back always have the same centre and the tolerance is only exercised by
-  tests with mocked detections.
 - **`originals/` path drift (FR-5.5).** Raw scans are saved to
   `{outputDirectory}/raw/{scanId}-{front|back}.jpg`, not `originals/`. The
   intent (preserve unprocessed scan) is met; only the directory name differs.
