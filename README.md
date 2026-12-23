@@ -12,7 +12,7 @@
   <a href="https://github.com/laurigates/scansift/blob/main/LICENSE"><img src="https://img.shields.io/github/license/laurigates/scansift" alt="License"></a>
   <a href="https://github.com/laurigates/scansift"><img src="https://img.shields.io/github/stars/laurigates/scansift" alt="GitHub stars"></a>
   <img src="https://img.shields.io/badge/runtime-Bun-f9f1e1" alt="Bun">
-  <img src="https://img.shields.io/badge/TypeScript-5.3-blue" alt="TypeScript">
+  <img src="https://img.shields.io/badge/TypeScript-5.9-blue" alt="TypeScript">
 </p>
 
 ## Features
@@ -26,9 +26,10 @@
 ## Tech Stack
 
 - **Runtime**: [Bun](https://bun.sh)
-- **Server**: Fastify with WebSocket support
+- **Server**: Fastify with Socket.IO
 - **Client**: React 19 with Vite, Tailwind CSS, Radix UI
-- **Image Processing**: Sharp, OpenCV.js
+- **Image Processing**: Sharp
+- **OCR**: Tesseract.js, with chrono-node for dates
 - **State Management**: Zustand
 - **Database**: SQLite with Drizzle ORM
 - **Testing**: Bun test, Playwright
@@ -92,17 +93,17 @@ src/
 │   ├── stores/       # Zustand state stores
 │   └── styles/       # CSS and Tailwind
 ├── server/           # Fastify backend
-│   ├── detection/    # Photo detection (OpenCV)
+│   ├── detection/    # Photo detection (Sharp, Sobel edges)
 │   ├── processing/   # Image processing pipeline
 │   ├── routes/       # REST API endpoints
-│   ├── services/     # Scanner, storage services
+│   ├── services/     # Scanner client, scan orchestrator
 │   └── websocket/    # Real-time event handlers
 └── shared/           # Shared types and constants
 ```
 
 ## Documentation
 
-- [OpenCV Setup Guide](docs/OPENCV-SETUP.md) - Photo detection implementation details
+- [Photo detection](src/server/detection/README.md) - How photos are found in a scan
 
 ## License
 

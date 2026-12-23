@@ -12,10 +12,10 @@ ScanSift is a network-enabled batch photo scanning application for digitizing ph
 - **Client**: React 19 with Vite, Tailwind CSS, Radix UI
 - **State Management**: Zustand
 - **Image Processing**: Sharp
-- **OCR**: Not yet implemented (see PRD-001 known drift)
+- **OCR**: Tesseract.js, with chrono-node for dates (English only, see PRD-001 known drift)
 - **Database**: SQLite with Drizzle ORM
 - **Testing**: Bun test (unit/integration), Playwright (E2E)
-- **Linting/Formatting**: Biome 2.3.8
+- **Linting/Formatting**: Biome (version pinned in `package.json`)
 - **CI/CD**: GitHub Actions (test, container build, release-please)
 
 ## Common Commands
@@ -60,7 +60,7 @@ src/
 │   └── styles/          # Tailwind CSS
 ├── server/              # Fastify backend
 │   ├── detection/       # Photo detection via Sharp-based Sobel edge detection
-│   ├── processing/      # Image cropping, enhancement, front/back pairing
+│   ├── processing/      # Cropping, deskew, enhancement, pairing, OCR, file organization
 │   ├── routes/          # REST API endpoints (/api/...)
 │   ├── services/        # Scanner discovery (mDNS), eSCL client, scan orchestrator
 │   └── websocket/       # Socket.IO event handlers
@@ -69,7 +69,7 @@ tests/
 ├── processing/          # Cropper, enhancer, pairing tests
 ├── scanner/             # eSCL client tests
 ├── e2e/                 # Playwright E2E tests
-└── setup.ts             # Global test setup (mocks better-sqlite3)
+└── setup.ts             # Global test setup (in-memory SQLite database)
 scripts/                 # Developer utility scripts
 ```
 
@@ -78,7 +78,7 @@ scripts/                 # Developer utility scripts
 - **Client ↔ Server**: REST for commands, Socket.IO for real-time scan progress
 - **Scanner Communication**: eSCL protocol over HTTP (industry standard for network scanners)
 - **Scanner Discovery**: Bonjour/mDNS via `bonjour-service`
-- **Image Pipeline**: Scan → Detect photos (Sharp) → Crop (Sharp) → Enhance → Store
+- **Image Pipeline**: Scan → Detect photos (Sharp) → Crop (Sharp) → Deskew and enhance → Pair → OCR → Store
 
 ## Code Conventions
 

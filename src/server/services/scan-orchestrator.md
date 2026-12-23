@@ -357,8 +357,6 @@ Planned improvements:
 - [ ] Advanced pairing using image similarity
 - [ ] Parallel processing for multiple photos
 - [ ] Real-time preview during scanning
-- [ ] OCR integration for metadata extraction
-- [ ] Automatic rotation correction
 
 ## Testing
 
