@@ -49,7 +49,7 @@ fronts by grid position, and OCR-processed to extract date metadata.
 | US-1.4 | Real-time progress feedback with thumbnails | P0 | ✅ Implemented |
 | US-2.1 | Auto-crop and deskew detected photos | P0 | ⚠️ Partial — crop and deskew run on each detected region, but the detector returns the whole scan as one region (#58) |
 | US-2.2 | Automatic contrast / white-balance enhancement | P1 | ✅ Implemented |
-| US-3.1 | OCR date extraction from photo backs | P1 | ❌ Not implemented |
+| US-3.1 | OCR date extraction from photo backs | P1 | ✅ Implemented |
 | US-3.3 | Date-based folder organization, sidecar JSON | P1 | ✅ Implemented |
 
 ## Scan Workflow State Machine
@@ -120,10 +120,10 @@ Any stage -> ERROR -> retry or skip
 
 | ID | Requirement | Status |
 |----|-------------|--------|
-| FR-6.1 | OCR photo backs with Tesseract.js | ❌ Not implemented |
-| FR-6.2 | Parse date patterns (MM/DD/YYYY, Month Year, etc.) | ❌ Not implemented |
+| FR-6.1 | OCR photo backs with Tesseract.js | ✅ Implemented — `extractMetadata` (`src/server/processing/ocr.ts`) runs on fronts and backs when a batch completes |
+| FR-6.2 | Parse date patterns (MM/DD/YYYY, Month Year, etc.) | ✅ Implemented — `chrono-node`; the back's date wins over the front's |
 | FR-6.3 | Write extracted date to EXIF tags and sidecar JSON | ✅ Implemented — EXIF `DateTimeOriginal`/`DateTime` and sidecar `photoDate` (`src/server/processing/organizer.ts`) |
-| FR-6.4 | Preserve all extracted text even when no date is found | ❌ Not implemented |
+| FR-6.4 | Preserve all extracted text even when no date is found | ✅ Implemented — `extractedText` in the sidecar JSON (`organizer.ts`) |
 
 ### FR-7: File Organization
 
@@ -224,9 +224,9 @@ This section captures the gaps between this PRD and the code as of
 2026-04-25. It exists so future readers can see at a glance which
 requirements still need implementation work.
 
-- **OCR pipeline (US-3.1, FR-6.1–6.4) is unimplemented.** `tesseract.js` is
-  declared in `package.json` but is not imported anywhere under `src/`.
-  Photo backs are saved as raw JPEGs with no text extraction.
+- **OCR (US-3.1, FR-6.1–6.4) reads English only.** `ocr.ts` loads Tesseract's
+  `eng` model and parses dates with chrono-node's default (English) parser. If
+  OCR fails for a photo, the photo is saved without a date.
 - **Auto-deskew (FR-5.2) corrects one angle per detected region.**
   `src/server/processing/deskew.ts` estimates a skew of up to ±10° from each
   crop and the orchestrator passes it to `enhancePhoto` as `rotation`. Until the
