@@ -26,9 +26,10 @@
 ## Tech Stack
 
 - **Runtime**: [Bun](https://bun.sh)
-- **Server**: Fastify with WebSocket support
+- **Server**: Fastify with Socket.IO
 - **Client**: React 19 with Vite, Tailwind CSS, Radix UI
-- **Image Processing**: Sharp, OpenCV.js
+- **Image Processing**: Sharp
+- **OCR**: Tesseract.js, with chrono-node for dates
 - **State Management**: Zustand
 - **Database**: SQLite with Drizzle ORM
 - **Testing**: Bun test, Playwright
@@ -92,17 +93,17 @@ src/
 │   ├── stores/       # Zustand state stores
 │   └── styles/       # CSS and Tailwind
 ├── server/           # Fastify backend
-│   ├── detection/    # Photo detection (OpenCV)
+│   ├── detection/    # Photo detection (Sharp, Sobel edges)
 │   ├── processing/   # Image processing pipeline
 │   ├── routes/       # REST API endpoints
-│   ├── services/     # Scanner, storage services
+│   ├── services/     # Scanner client, scan orchestrator
 │   └── websocket/    # Real-time event handlers
 └── shared/           # Shared types and constants
 ```
 
 ## Documentation
 
-- [OpenCV Setup Guide](docs/OPENCV-SETUP.md) - Photo detection implementation details
+- [Photo detection](src/server/detection/README.md) - How photos are found in a scan
 
 ## License
 
