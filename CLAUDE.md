@@ -112,7 +112,7 @@ Multi-stage build using `oven/bun:1-alpine`. Exposes port 3000 with a `/api/heal
 
 ## Blueprint
 
-Blueprint Development state (format version **3.3.0**, standalone) lives under `docs/`:
+Blueprint Development state (format version **3.5.0**, standalone) lives under `docs/`:
 
 - `docs/blueprint/manifest.json` — blueprint config, document index, task registry
 - `docs/blueprint/README.md` — blueprint overview and command reference
