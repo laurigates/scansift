@@ -1,6 +1,6 @@
 # Blueprint
 
-This directory contains the [Blueprint Development](https://github.com/laurigates/claude-plugins/tree/main/blueprint-plugin) state for ScanSift.
+This directory contains the [Blueprint Development](https://github.com/laurigates/claude-plugins/tree/main/plugins/blueprint-plugin) state for ScanSift.
 
 Format version: **3.3.0** (standalone, no monorepo workspaces).
 
