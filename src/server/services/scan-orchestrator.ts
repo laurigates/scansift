@@ -2,7 +2,7 @@
  * Scan Orchestration Service
  *
  * Coordinates the full scanning workflow using a state machine pattern:
- * idle → scanning_fronts → processing → ready_for_backs → scanning_backs → pairing → saving → complete
+ * idle → scanning_fronts → processing_fronts → ready_for_backs → scanning_backs → processing_backs → saving → complete
  *
  * Manages state transitions and integrates all processing modules:
  * - Scanner discovery and communication

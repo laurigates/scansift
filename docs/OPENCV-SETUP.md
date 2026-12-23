@@ -1,5 +1,8 @@
 # OpenCV.js Setup and Photo Detection Implementation
 
+> **Historical.** OpenCV.js is no longer used and `opencv-loader.ts` no longer
+> exists. Photo detection runs on Sharp; see `src/server/detection/README.md`.
+
 ## Overview
 
 This document describes the OpenCV.js setup and photo detection algorithm implementation for the PhotoScan project.
