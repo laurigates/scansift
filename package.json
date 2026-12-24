@@ -1,6 +1,6 @@
 {
   "name": "scansift",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Network-enabled batch photo scanning application for digitizing physical photo collections",
   "type": "module",
   "private": true,
