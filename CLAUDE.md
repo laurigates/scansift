@@ -9,7 +9,7 @@ ScanSift is a network-enabled batch photo scanning application for digitizing ph
 - **Runtime**: Bun
 - **Language**: TypeScript (strict mode, ES2022 target)
 - **Server**: Fastify with Socket.IO for real-time updates
-- **Client**: React 19 with Vite, Tailwind CSS, Radix UI
+- **Client**: React 19 with Vite, Tailwind CSS
 - **State Management**: Zustand
 - **Image Processing**: Sharp
 - **OCR**: Tesseract.js, with chrono-node for dates (English only, see PRD-001 known drift)
@@ -20,7 +20,7 @@ ScanSift is a network-enabled batch photo scanning application for digitizing ph
 
 ## Common Commands
 
-`just --list` shows the same commands as recipes; `just check` runs what CI runs.
+`just --list` shows the same commands as recipes; `just check` runs CI's checks plus `biome lint`.
 
 ```bash
 # Development

@@ -56,7 +56,7 @@ lint:
 format:
     bun run check
 
-# Lint, then test with coverage, as CI does
+# Lint, then test with coverage
 [group('quality')]
 check: lint coverage
 
