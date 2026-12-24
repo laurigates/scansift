@@ -20,7 +20,7 @@ ScanSift is a network-enabled batch photo scanning application for digitizing ph
 
 ## Common Commands
 
-`just --list` shows the same commands as recipes; `just check` runs CI's checks plus `biome lint`.
+`just --list` shows recipes for the common ones; `just check` runs CI's checks plus `biome lint`.
 
 ```bash
 # Development

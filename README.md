@@ -49,7 +49,7 @@ bun install
 
 ### Development
 
-`just --list` shows the commands below as recipes.
+`just --list` shows recipes for the common commands.
 
 ```bash
 # Start development server (API + client)
