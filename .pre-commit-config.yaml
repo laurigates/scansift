@@ -1,8 +1,9 @@
-# FVH Standards v2025.1 - Frontend (Biome)
 # See: https://pre-commit.com for more information
 default_install_hook_types:
   - pre-commit
   - commit-msg
+
+default_stages: [pre-commit]
 
 repos:
   # Base hooks for all projects
@@ -10,6 +11,7 @@ repos:
     rev: v5.0.0
     hooks:
       - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
       - id: end-of-file-fixer
       - id: check-yaml
       - id: check-json
@@ -24,13 +26,14 @@ repos:
       - id: conventional-pre-commit
         stages: [commit-msg]
 
-  # Biome - formatting and linting (replaces ESLint + Prettier)
-  - repo: https://github.com/biomejs/pre-commit
-    rev: v2.0.0
+  # Biome at the version in bun.lock
+  - repo: local
     hooks:
       - id: biome-check
-        additional_dependencies: ["@biomejs/biome@2.3.8"]
-
+        name: biome check
+        entry: bunx biome check --write --files-ignore-unknown=true --no-errors-on-unmatched
+        language: system
+        types_or: [javascript, jsx, ts, tsx, json, css]
   # Secret detection
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.30.0
