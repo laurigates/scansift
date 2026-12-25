@@ -24,7 +24,7 @@
  * @module enhancer
  */
 
-import sharp from 'sharp';
+import sharp, { type OutputInfo } from 'sharp';
 import type { AppliedEnhancement, EnhancementOptions, EnhancementResult } from '../../shared/types';
 
 /**
@@ -198,7 +198,7 @@ export async function enhancePhoto(
       // An arbitrary angle enlarges the canvas and fills the corners with the
       // background. Render the rotation to learn the canvas size sharp
       // produced, then crop to the rectangle inscribed in the rotated image.
-      let rotated: { data: Buffer; info: sharp.OutputInfo };
+      let rotated: { data: Buffer; info: OutputInfo };
       try {
         rotated = await pipeline.raw().toBuffer({ resolveWithObject: true });
       } catch (error) {
