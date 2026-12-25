@@ -20,7 +20,7 @@ ScanSift is a network-enabled batch photo scanning application for digitizing ph
 
 ## Common Commands
 
-`just --list` shows recipes for the common ones; `just check` runs CI's checks plus `biome lint`.
+`just --list` shows recipes for the common ones; `just check` runs CI's tests, lint and docs consistency check (CI also runs markdownlint and a link check).
 
 ```bash
 # Development
@@ -36,7 +36,7 @@ bun run start            # Run production build (port 3000)
 # Testing
 bun test                 # Run unit/integration tests
 bun test --watch         # Watch mode
-bun test --coverage      # With coverage (80% threshold)
+bun test --coverage      # With coverage
 bun run test:integration # Integration tests only
 bun run test:e2e         # Playwright E2E tests
 bun run test:e2e:ui      # Playwright UI mode
@@ -106,7 +106,7 @@ Install hooks: `pre-commit install` (runs automatically via `bun install` prepar
 ## Known Limitations
 
 - Integration test suite for full scan flow landed in PR #20; E2E tests (tests/e2e/happy-path.spec.ts) exist but main test is currently `.skip` pending real scanner/browser harness
-- Coverage thresholds set at 80% for lines, functions, and statements
+- Coverage is reported, but no threshold is enforced (see `bunfig.toml`)
 
 ## Docker
 

@@ -12,5 +12,8 @@ components:
   workflows: "2025.1"
   release-please: "2025.1"
   tests: "2025.1"
-  coverage: "2025.1"
   dockerfile: "2025.1"
+
+deviations:
+  - component: coverage
+    reason: "Coverage is measured and uploaded, without a threshold: Bun applies one to every file in each run, and the server tests need separate runs."

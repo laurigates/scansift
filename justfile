@@ -34,7 +34,7 @@ clean:
 test:
     bun run test
 
-# Run the tests with the coverage threshold in bunfig.toml
+# Run the tests with coverage, as CI does
 [group('quality')]
 coverage:
     bun run test:coverage
@@ -58,7 +58,12 @@ format:
 
 # Lint, then test with coverage
 [group('quality')]
-check: lint coverage
+check: lint docs-check coverage
+
+# Check that the docs agree with each other, as CI does
+[group('quality')]
+docs-check:
+    bash scripts/check-docs-consistency.sh
 
 # Find scanners on the network
 [group('scanner')]
