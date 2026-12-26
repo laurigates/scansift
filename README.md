@@ -27,7 +27,7 @@
 
 - **Runtime**: [Bun](https://bun.sh)
 - **Server**: Fastify with Socket.IO
-- **Client**: React 19 with Vite, Tailwind CSS, Radix UI
+- **Client**: React 19 with Vite, Tailwind CSS
 - **Image Processing**: Sharp
 - **OCR**: Tesseract.js, with chrono-node for dates
 - **State Management**: Zustand
@@ -48,6 +48,8 @@ bun install
 ```
 
 ### Development
+
+`just --list` shows recipes for the common commands.
 
 ```bash
 # Start development server (API + client)

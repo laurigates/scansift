@@ -18,7 +18,9 @@ playwright-report/
 
 # IDE
 .idea/
-.vscode/
+**/.vscode/*
+!/.vscode/settings.json
+!/.vscode/extensions.json
 *.swp
 *.swo
 
@@ -58,3 +60,8 @@ tmp_probe*.ts
 
 # Tesseract.js language data (downloaded on first OCR run, ~10MB)
 *.traineddata
+
+# Claude Code runtime state (managed by /configure:gitignore)
+/worktrees/
+.claude/scheduled_tasks.lock
+.claude/settings.local.json

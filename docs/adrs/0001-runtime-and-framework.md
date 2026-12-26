@@ -59,6 +59,7 @@ Fastify was chosen over Express and Hono for:
 - Vite delivers sub-second HMR during development and tree-shaken production bundles
 - Zustand provides minimal-boilerplate global state for scanner status and scan session
 - Radix UI + Tailwind CSS give accessible, unstyled primitives styled with utility classes
+  (Radix UI was removed in 2026-12: no component imported it)
 
 ## Consequences
 
