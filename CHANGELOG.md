@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.2](https://github.com/laurigates/scansift/compare/scansift-v0.3.1...scansift-v0.3.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* **deps:** update fastify, @fastify/static, sharp and vite majors ([#139](https://github.com/laurigates/scansift/issues/139)) ([05cbdaf](https://github.com/laurigates/scansift/commit/05cbdafc05487897957ee4618afd8d4680d9ce7b))
+
 ## [0.3.1](https://github.com/laurigates/scansift/compare/scansift-v0.3.0...scansift-v0.3.1) (2026-12-24)
 
 
