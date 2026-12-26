@@ -10,7 +10,7 @@ PhotoScan uses a **client-server architecture** with local deployment:
 ┌─────────────────────────────────────────────┐
 │  Client Layer (Mobile/Desktop Browser)     │
 │  - React + TypeScript + Vite               │
-│  - Tailwind CSS + Radix UI                 │
+│  - Tailwind CSS                            │
 │  - Zustand state management                │
 │  - WebSocket for real-time updates         │
 └─────────────────┬───────────────────────────┘
