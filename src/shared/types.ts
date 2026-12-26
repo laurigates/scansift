@@ -101,8 +101,7 @@ export type ServerEvent =
   | { type: 'scanner:status'; available: boolean };
 
 export type ClientEvent =
-  | { type: 'scan:start'; scanType: 'front' | 'back' }
-  | { type: 'scan:cancel'; scanId: string };
+  { type: 'scan:start'; scanType: 'front' | 'back' } | { type: 'scan:cancel'; scanId: string };
 
 // Pixel dimensions of a scanned image
 export interface ImageDimensions {

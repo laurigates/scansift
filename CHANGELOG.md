@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.2](https://github.com/laurigates/scansift/compare/scansift-v0.3.1...scansift-v0.3.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* **deps:** update fastify, @fastify/static, sharp and vite majors ([#139](https://github.com/laurigates/scansift/issues/139)) ([05cbdaf](https://github.com/laurigates/scansift/commit/05cbdafc05487897957ee4618afd8d4680d9ce7b))
+
+## [0.3.1](https://github.com/laurigates/scansift/compare/scansift-v0.3.0...scansift-v0.3.1) (2026-12-24)
+
+
+### Documentation
+
+* **blueprint:** correct manifest and format version ([#131](https://github.com/laurigates/scansift/issues/131)) ([567e8f7](https://github.com/laurigates/scansift/commit/567e8f7f72307bf8c12b3237e2c95c393a817586))
+* follow the claude-plugins move into plugins/ ([c9614ee](https://github.com/laurigates/scansift/commit/c9614ee17a95dd55e71a42b2a299d12b02826ec0))
+* match detection status and stack to the code ([b1332fd](https://github.com/laurigates/scansift/commit/b1332fd1fd4edfacd99e0176112ead5126e99257))
+* record OCR as implemented and correct stale versions ([0f4488b](https://github.com/laurigates/scansift/commit/0f4488b93a362ce03fe97d8cd61b968697a9d62c))
+* record that detection no longer uses OpenCV.js ([0b02d85](https://github.com/laurigates/scansift/commit/0b02d85e72798e473c302091bbcd47fe97c07dc5))
+
 ## [0.3.0](https://github.com/laurigates/scansift/compare/scansift-v0.2.0...scansift-v0.3.0) (2026-11-13)
 
 
