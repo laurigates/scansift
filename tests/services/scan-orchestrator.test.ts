@@ -104,8 +104,8 @@ const { ScannerError, DetectionError, ProcessingError, StorageError } = await im
 
 const mockEnhancedBuffer = Buffer.from('mock-enhanced-image');
 
-// Real JPEGs for tests where a date is extracted: writing the EXIF date
-// decodes the image, which the placeholder buffer above cannot survive.
+// Real JPEGs for tests where a date is extracted: the EXIF date can only be
+// written to a JPEG, which the placeholder buffer above is not.
 const makeJpeg = (r: number) =>
   sharp({ create: { width: 16, height: 16, channels: 3, background: { r, g: 0, b: 0 } } })
     .jpeg()

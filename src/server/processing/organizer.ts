@@ -4,14 +4,13 @@
  * Decides where a photo pair is written (date-based layout, FR-7.1/7.2),
  * builds its sidecar JSON (FR-7.3) and writes the extracted date to EXIF
  * (FR-6.3). Path and sidecar construction are pure; only nextSequence reads
- * the filesystem and only writeExifDate touches image data.
+ * the filesystem and only writeExifDate touches image files.
  *
  * @module organizer
  */
 
 import { readdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import sharp from 'sharp';
 import type { GridPosition, PhotoMetadata, PhotoPair } from '@/shared/types';
 
 /** Directory under the output root that holds the organized photos. */
@@ -19,8 +18,6 @@ export const PROCESSED_DIR = 'processed';
 
 /** Directory (and file name prefix) for photos without an extracted date. */
 const UNKNOWN_NAME = 'unknown';
-
-const JPEG_QUALITY = 95;
 
 /**
  * Where one photo pair is written.
@@ -183,20 +180,97 @@ export const buildSidecar = (
 };
 
 /**
- * Write `date` to the EXIF DateTimeOriginal and DateTime tags of a JPEG.
- *
- * sharp can only attach EXIF while encoding, so the image is re-encoded at
- * quality 95.
- *
- * @throws if the buffer is not a decodable image
+ * EXIF data as a TIFF structure: DateTime in IFD0, DateTimeOriginal in the
+ * Exif IFD. Big-endian; every offset counts from the start of the structure.
  */
-export const writeExifDate = async (image: Buffer, date: Date): Promise<Buffer> => {
+const buildExifTiff = (date: Date): Buffer => {
   const exifDate =
     `${pad(date.getFullYear(), 4)}:${pad(date.getMonth() + 1, 2)}:${pad(date.getDate(), 2)} ` +
-    `${pad(date.getHours(), 2)}:${pad(date.getMinutes(), 2)}:${pad(date.getSeconds(), 2)}`;
+    `${pad(date.getHours(), 2)}:${pad(date.getMinutes(), 2)}:${pad(date.getSeconds(), 2)}\0`;
 
-  return sharp(image)
-    .withExif({ IFD0: { DateTime: exifDate }, IFD2: { DateTimeOriginal: exifDate } })
-    .jpeg({ quality: JPEG_QUALITY, mozjpeg: true })
-    .toBuffer();
+  // An IFD with two entries is 2 + 2 * 12 + 4 = 30 bytes.
+  const IFD0 = 8;
+  const EXIF_IFD = IFD0 + 30;
+  const DATE_TIME = EXIF_IFD + 30;
+  const DATE_TIME_ORIGINAL = DATE_TIME + exifDate.length;
+  const ASCII = 2;
+  const LONG = 4;
+  const UNDEFINED = 7;
+
+  const tiff = Buffer.alloc(DATE_TIME_ORIGINAL + exifDate.length);
+  const writeEntry = (at: number, tag: number, type: number, count: number, value: number) => {
+    tiff.writeUInt16BE(tag, at);
+    tiff.writeUInt16BE(type, at + 2);
+    tiff.writeUInt32BE(count, at + 4);
+    tiff.writeUInt32BE(value, at + 8);
+  };
+
+  tiff.write('MM\0*', 0, 'latin1');
+  tiff.writeUInt32BE(IFD0, 4);
+  tiff.writeUInt16BE(2, IFD0);
+  writeEntry(IFD0 + 2, 0x0132, ASCII, exifDate.length, DATE_TIME);
+  writeEntry(IFD0 + 14, 0x8769, LONG, 1, EXIF_IFD);
+  tiff.writeUInt16BE(2, EXIF_IFD);
+  // ExifVersion is mandatory; its four characters ("0232") are stored inline.
+  writeEntry(EXIF_IFD + 2, 0x9000, UNDEFINED, 4, 0x30323332);
+  writeEntry(EXIF_IFD + 14, 0x9003, ASCII, exifDate.length, DATE_TIME_ORIGINAL);
+  tiff.write(exifDate, DATE_TIME, 'latin1');
+  tiff.write(exifDate, DATE_TIME_ORIGINAL, 'latin1');
+  return tiff;
+};
+
+const EXIF_HEADER = Buffer.from('Exif\0\0', 'latin1');
+
+/**
+ * Insert an EXIF APP1 segment into a JPEG, after the JFIF APP0 segment when
+ * there is one. An EXIF segment already present is replaced.
+ */
+const insertJpegExif = (jpeg: Buffer, tiff: Buffer): Buffer => {
+  const header = Buffer.from([0xff, 0xe1, 0, 0]);
+  header.writeUInt16BE(2 + EXIF_HEADER.length + tiff.length, 2);
+
+  // APPn and COM segments precede everything that affects decoding.
+  const jfif: Buffer[] = [];
+  const others: Buffer[] = [];
+  let offset = 2;
+  while (offset + 4 <= jpeg.length && jpeg[offset] === 0xff) {
+    const marker = jpeg[offset + 1] ?? 0;
+    if ((marker < 0xe0 || marker > 0xef) && marker !== 0xfe) {
+      break;
+    }
+    const end = offset + 2 + jpeg.readUInt16BE(offset + 2);
+    const segment = jpeg.subarray(offset, end);
+    if (marker === 0xe0) {
+      jfif.push(segment);
+    } else if (marker !== 0xe1 || !segment.subarray(4, 10).equals(EXIF_HEADER)) {
+      others.push(segment);
+    }
+    offset = end;
+  }
+
+  return Buffer.concat([
+    jpeg.subarray(0, 2),
+    ...jfif,
+    header,
+    EXIF_HEADER,
+    tiff,
+    ...others,
+    jpeg.subarray(offset),
+  ]);
+};
+
+/**
+ * Write `date` to the EXIF DateTimeOriginal and DateTime tags of a JPEG.
+ *
+ * The EXIF segment is inserted into the existing bytes. The image data is
+ * copied as is, so dated and undated photos both keep the single JPEG encode
+ * of enhancePhoto.
+ *
+ * @throws if the buffer is not a JPEG
+ */
+export const writeExifDate = async (image: Buffer, date: Date): Promise<Buffer> => {
+  if (image[0] !== 0xff || image[1] !== 0xd8) {
+    throw new Error('Cannot write EXIF date: not a JPEG image');
+  }
+  return insertJpegExif(image, buildExifTiff(date));
 };

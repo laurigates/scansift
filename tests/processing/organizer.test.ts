@@ -254,6 +254,47 @@ describe('writeExifDate', () => {
     ).toBe(true);
   });
 
+  const makeDetailedJpeg = async () => {
+    const pixels = Buffer.from(Array.from({ length: 64 * 48 * 3 }, (_, i) => (i * i * 31) % 256));
+    return sharp(pixels, { raw: { width: 64, height: 48, channels: 3 } })
+      .jpeg({ quality: 95, mozjpeg: true })
+      .toBuffer();
+  };
+  const rawPixels = (image: Buffer) => sharp(image).raw().toBuffer();
+
+  test('leaves the decoded pixels and the encoded image data unchanged', async () => {
+    const original = await makeDetailedJpeg();
+    const tagged = await writeExifDate(original, june14);
+
+    expect((await rawPixels(tagged)).equals(await rawPixels(original))).toBe(true);
+    // Everything from the quantization tables on is the same bytes.
+    const imageData = original.subarray(original.indexOf(Buffer.from([0xff, 0xdb])));
+    expect(tagged.subarray(-imageData.length).equals(imageData)).toBe(true);
+  });
+
+  test('replaces an EXIF block that is already there', async () => {
+    const once = await writeExifDate(await makeDetailedJpeg(), march3);
+    const twice = await writeExifDate(once, june14);
+
+    expect(twice.length).toBe(once.length);
+    expect(twice.includes('1990:03:03')).toBe(false);
+    const exif = (await sharp(twice).metadata()).exif;
+    expect(exif?.toString('latin1')).toContain('1987:06:14 12:00:00');
+  });
+
+  test('keeps an ICC profile', async () => {
+    const original = await sharp(await makeDetailedJpeg())
+      .withIccProfile('p3')
+      .jpeg()
+      .toBuffer();
+    const tagged = await sharp(await writeExifDate(original, june14)).metadata();
+    const icc = (await sharp(original).metadata()).icc;
+
+    expect(icc).toBeDefined();
+    expect(tagged.icc).toEqual(icc as Buffer);
+    expect(tagged.exif).toBeDefined();
+  });
+
   test('rejects a buffer that is not an image', async () => {
     await expect(writeExifDate(Buffer.from('not a jpeg'), june14)).rejects.toThrow();
   });
