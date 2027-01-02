@@ -61,11 +61,17 @@ IDLE
   -> READY_FOR_BACKS  (prompt: flip photos)
   -> SCANNING_BACKS   (user taps Scan Backs)
   -> PROCESSING_BACKS
-  -> SAVING
-  -> COMPLETE -> IDLE
+  -> SAVING           (automatic from the web client; POST /api/scan/complete over REST)
+  -> COMPLETE -> IDLE (user taps New Batch, or the next front scan starts)
 
 Any stage -> ERROR -> retry or skip
 ```
+
+Scanned fronts are kept when a back scan fails or is cancelled and when a save
+fails. Cancelling a back scan returns to READY_FOR_BACKS; cancelling a front
+scan returns to IDLE. After a failed back scan the user can scan the backs
+again or skip them, and after a failed save a retry writes only the pairs still
+missing. A reset drops the fronts, and is refused while SAVING.
 
 ## Functional Requirements
 
@@ -179,8 +185,8 @@ Any stage -> ERROR -> retry or skip
 | `state:changed` | `ScanState` | Emitted on any orchestrator state transition; also sent on connect with current state |
 | `scan:progress` | `{ scanId, progress }` | Progress updates during a scan |
 | `scan:complete` | `{ scanId, photos }` | Emitted on per-scan completion *and* on batch completion (re-uses event with `batchId` as `scanId`) |
-| `scan:error` | `{ scanId, message }` | Emitted on orchestrator scan errors |
-| `scanner:status` | `{ available }` | Sent on connect and after status checks |
+| `scan:error` | `{ scanId, message }` | Emitted on orchestrator scan errors, after the `state:changed` that carries the held fronts. The message "Scan cancelled by user" reports a cancel, not a failure |
+| `scanner:status` | `{ available }` | Sent once, on connect. The web client polls `GET /api/scanner/status` instead and ignores it |
 | `photos:detected` | `{ scanId, previews }` | Emitted with thumbnail previews after a successful front scan |
 | `batch:complete` | (internal listener; surfaces as `scan:complete`) | Triggered when `completeBatch()` succeeds |
 
@@ -188,9 +194,13 @@ Any stage -> ERROR -> retry or skip
 
 | Event | Payload | Notes |
 |-------|---------|-------|
-| `scan:start` | `{ scanType: 'front' \| 'back' }` | Triggers `startFrontScan()` / `startBackScan()` |
-| `scan:cancel` | `{ scanId }` | Calls `cancelScan(scanId)`: eSCL DELETE on the job, state back to `idle`, one `scan:error` ("Scan cancelled by user"). ⚠️ No client code emits it yet |
-| `scan:skip-backs` | `{ frontScanId }` | Calls `skipBacks()`, which cancels an in-flight back scan's eSCL job; the payload is ignored |
+| `scan:start` | `{ scanType: 'front' \| 'back' }` | Triggers `startFrontScan()` / `startBackScan()`. A back scan started here is followed by pairing and saving |
+| `scan:cancel` | `{ scanId }` | Calls `cancelScan(scanId)`: eSCL DELETE on the job if there is one, state back to `idle` (front scan) or `ready_for_backs` (back scan), one `scan:error` ("Scan cancelled by user") |
+| `scan:skip-backs` | `{ frontScanId }` | Calls `skipBacks()`: abandons a back scan in flight, then pairs and saves the fronts only; the payload is ignored |
+| `scan:save` | none | Calls `completeBatch()` again after a failed save |
+| `scan:reset` | none | Calls `reset()`: abandons a scan in flight, drops the batch, state back to `idle` |
+
+A refused request is answered with a `state:changed` carrying the current state.
 
 ## Out of Scope (MVP)
 
@@ -248,14 +258,6 @@ requirements still need implementation work.
   scanner's compression. The PNG carries no EXIF date and is not listed in the
   sidecar. JPEG quality is `95` (mozjpeg), not the `92` originally specified —
   this PRD has been updated to match reality.
-- **`scan:cancel` has no client caller.** The server handler cancels the eSCL
-  job and returns the orchestrator to `idle`, but the client has no cancel
-  action and holds the placeholder scan id `'pending'`, so the UI cannot
-  cancel a scan.
-- **`scan:skip-backs` does not pair or save.** The server handler cancels an
-  in-flight back scan's eSCL job and nothing else. The user-facing "skip
-  backs" path relies on calling `POST /api/scan/complete` without a back scan,
-  which is supported.
 - **Removed/renamed REST endpoints.** Earlier PRD revisions advertised
   `/api/scan/start`, `/api/scan/pair`, `/api/scan/status/:id`, and `/api/stats`.
   None of these exist in code; the API surface table above lists the actual

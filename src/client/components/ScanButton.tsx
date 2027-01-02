@@ -1,7 +1,7 @@
-import { useScanStore } from '../stores/scan-store';
+import { cancellableScanId, useScanStore } from '../stores/scan-store';
 
 export const ScanButton = () => {
-  const { state, startScan, skipBacks } = useScanStore();
+  const { state, startScan, skipBacks, cancelScan, retrySave } = useScanStore();
 
   const isScanning =
     state.status === 'scanning_fronts' ||
@@ -12,25 +12,29 @@ export const ScanButton = () => {
 
   const isProcessing = state.status === 'processing_fronts' || state.status === 'processing_backs';
 
+  const isCancellable = isScanning && state.status !== 'saving';
+
+  const failedStep = state.status === 'error' ? state.batch?.failed : undefined;
+  const awaitingBacks = state.status === 'ready_for_backs' || failedStep === 'backs';
+
   const handleScanClick = async () => {
     if (isScanning) return;
 
-    const scanType = state.status === 'ready_for_backs' ? 'back' : 'front';
-    await startScan(scanType);
-  };
-
-  const handleSkipClick = async () => {
-    if (state.status === 'ready_for_backs') {
-      await skipBacks();
+    if (failedStep === 'save') {
+      retrySave();
+      return;
     }
+    await startScan(awaitingBacks ? 'back' : 'front');
   };
 
   const buttonText = (): string => {
     switch (state.status) {
       case 'idle':
       case 'complete':
-      case 'error':
         return 'Scan Fronts';
+      case 'error':
+        if (failedStep === 'save') return 'Save Again';
+        return awaitingBacks ? 'Scan Backs' : 'Scan Fronts';
       case 'ready_for_backs':
         return 'Scan Backs';
       case 'scanning_fronts':
@@ -82,11 +86,24 @@ export const ScanButton = () => {
         </span>
       </button>
 
-      {/* Skip Backs Button */}
-      {state.status === 'ready_for_backs' && (
+      {/* Cancel Button */}
+      {isCancellable && (
         <button
           type="button"
-          onClick={handleSkipClick}
+          onClick={cancelScan}
+          disabled={cancellableScanId(state) === null}
+          aria-label="Cancel scan"
+          className="w-full py-3 px-6 text-base font-medium text-gray-700 bg-white border-2 border-gray-300 rounded-lg hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors min-h-touch"
+        >
+          Cancel
+        </button>
+      )}
+
+      {/* Skip Backs Button */}
+      {awaitingBacks && (
+        <button
+          type="button"
+          onClick={skipBacks}
           aria-label="Skip scanning backs and save with fronts only"
           className="w-full py-3 px-6 text-base font-medium text-gray-700 bg-white border-2 border-gray-300 rounded-lg hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 transition-colors min-h-touch"
         >

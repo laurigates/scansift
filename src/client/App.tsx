@@ -5,7 +5,7 @@ import { ScannerStatus } from './components/ScannerStatus';
 import { useScanStore } from './stores/scan-store';
 
 export const App = () => {
-  const { connect, state, reset, previews } = useScanStore();
+  const { connect, state, reset, previews, notice } = useScanStore();
 
   useEffect(() => {
     connect();
@@ -16,6 +16,7 @@ export const App = () => {
   const showProgress = state.status === 'processing_fronts' || state.status === 'processing_backs';
   const progress = showProgress && 'progress' in state ? state.progress : 0;
   const hasPreviews = previews.some(Boolean);
+  const heldBatch = state.status === 'error' ? state.batch : undefined;
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -30,6 +31,13 @@ export const App = () => {
 
           {/* Main Scan Button */}
           <ScanButton />
+
+          {/* Notice: an outcome that is not a failure, such as a cancelled scan */}
+          {notice && (
+            <output className="block rounded-lg shadow p-4 bg-white text-center text-gray-700">
+              {notice}
+            </output>
+          )}
 
           {/* Status Display */}
           {showStatus && (
@@ -118,15 +126,28 @@ export const App = () => {
               )}
 
               {/* Error State Actions */}
-              {state.status === 'error' && state.recoverable && (
-                <div className="mt-4">
+              {state.status === 'error' && (state.recoverable || heldBatch) && (
+                <div className="mt-4 space-y-3">
+                  {heldBatch && (
+                    <p className="text-center text-sm text-gray-700">
+                      {heldBatch.photosDetected} scanned{' '}
+                      {heldBatch.photosDetected === 1 ? 'front is' : 'fronts are'} kept.{' '}
+                      {heldBatch.failed === 'save'
+                        ? 'Save again, or start over to discard them.'
+                        : 'Scan the backs again, or skip to save fronts only.'}
+                    </p>
+                  )}
                   <button
                     type="button"
                     onClick={reset}
-                    aria-label="Dismiss error and start over"
+                    aria-label={
+                      heldBatch
+                        ? 'Discard this batch and start over'
+                        : 'Dismiss error and start over'
+                    }
                     className="w-full py-3 px-6 text-base font-medium text-red-700 bg-white border-2 border-red-300 rounded-lg hover:bg-red-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500 transition-colors min-h-touch"
                   >
-                    Try Again
+                    {heldBatch ? 'Start Over' : 'Try Again'}
                   </button>
                 </div>
               )}

@@ -4,9 +4,10 @@
  * Manages Socket.IO connections and integrates with the ScanOrchestrator.
  * Handles bidirectional communication between server and client:
  * - Server events: scan:progress, scan:complete, scan:error, scanner:status
- * - Client events: scan:start, scan:cancel
+ * - Client events: scan:start, scan:cancel, scan:skip-backs, scan:save, scan:reset
  */
 
+import { SCAN_CANCELLED_MESSAGE } from '@shared/constants';
 import type { Socket, Server as SocketIOServer } from 'socket.io';
 import type { ScanState, ServerEvent } from '@/shared/types';
 import { logger } from '../logger';
@@ -20,6 +21,8 @@ interface ClientToServerEvents {
   'scan:start': (data: { scanType: 'front' | 'back' }) => void;
   'scan:cancel': (data: { scanId: string }) => void;
   'scan:skip-backs': () => void;
+  'scan:save': () => void;
+  'scan:reset': () => void;
 }
 
 /**
@@ -68,7 +71,12 @@ export const initializeSocketHandler = (
     const currentState = orchestrator.getState();
     socket.emit('state:changed', currentState);
 
-    // Handle scan:start event
+    // The client shows the next state before the server confirms it. When a
+    // request is refused no transition follows, so send the real state back.
+    const resendState = () => socket.emit('state:changed', orchestrator.getState());
+
+    // Handle scan:start event. A back scan started here is saved without a
+    // further request; the REST routes keep scanning and saving separate.
     socket.on('scan:start', async ({ scanType }) => {
       logger.info({ socketId: socket.id, scanType }, 'Received scan:start request');
 
@@ -76,13 +84,15 @@ export const initializeSocketHandler = (
         if (scanType === 'front') {
           await orchestrator.startFrontScan();
         } else if (scanType === 'back') {
-          await orchestrator.startBackScan();
+          await orchestrator.startBackScan(undefined, { autoSave: true });
         } else {
           throw new Error(`Invalid scan type: ${scanType}`);
         }
       } catch (error) {
+        // Failures and cancels were already emitted by the orchestrator.
+        if (error instanceof Error && error.message === SCAN_CANCELLED_MESSAGE) return;
         logger.error({ socketId: socket.id, err: error }, 'Scan failed');
-        // Error will be emitted via orchestrator's error event
+        resendState();
       }
     });
 
@@ -99,17 +109,36 @@ export const initializeSocketHandler = (
       }
     });
 
-    // Handle scan:skip-backs event — skip the back-scanning stage and pair
-    // fronts only. Safe to call from ready_for_backs or scanning_backs states.
+    // Handle scan:skip-backs event — abandon a back scan in flight, if any,
+    // and save the fronts only.
     socket.on('scan:skip-backs', async () => {
       logger.info({ socketId: socket.id }, 'Received scan:skip-backs request');
       try {
-        const skipped = await orchestrator.skipBacks();
-        if (!skipped) {
-          logger.debug('scan:skip-backs called from an invalid state — ignored');
-        }
+        if (!(await orchestrator.skipBacks())) resendState();
       } catch (error) {
         logger.error({ socketId: socket.id, err: error }, 'Skip-backs failed');
+      }
+    });
+
+    // Handle scan:save event — save the batch again after a failed save
+    socket.on('scan:save', async () => {
+      logger.info({ socketId: socket.id }, 'Received scan:save request');
+      try {
+        await orchestrator.completeBatch();
+      } catch (error) {
+        logger.error({ socketId: socket.id, err: error }, 'Save failed');
+        resendState();
+      }
+    });
+
+    // Handle scan:reset event — drop the current batch and return to idle
+    socket.on('scan:reset', () => {
+      logger.info({ socketId: socket.id }, 'Received scan:reset request');
+      try {
+        orchestrator.reset();
+      } catch (error) {
+        logger.warn({ socketId: socket.id, err: error }, 'Reset refused');
+        resendState();
       }
     });
 

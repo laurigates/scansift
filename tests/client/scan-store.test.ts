@@ -15,6 +15,7 @@ interface FakeSocket {
   emit: ReturnType<typeof mock>;
   disconnect: ReturnType<typeof mock>;
   connected: boolean;
+  active: boolean;
   fire: (event: string, ...args: unknown[]) => void;
   listenerCount: (event: string) => number;
   listeners: Map<string, Listener[]>;
@@ -43,6 +44,7 @@ const makeFakeSocket = (): FakeSocket => {
       fake.connected = false;
     }),
     connected: true,
+    active: true,
     fire(event, ...args) {
       const arr = listeners.get(event);
       if (!arr) return;
@@ -95,6 +97,7 @@ beforeEach(() => {
     state: { status: 'idle' },
     socket: null,
     previews: [...EMPTY_PREVIEWS],
+    notice: null,
   });
 });
 
@@ -145,6 +148,20 @@ describe('useScanStore', () => {
 
       expect(useScanStore.getState().socket).toBe(first);
       expect(replacement.listenerCount('scan:progress')).toBe(0);
+    });
+
+    // React.StrictMode runs the mount effect twice, before the first socket
+    // has had time to connect.
+    test('does not create a second socket while the first is still connecting', () => {
+      currentSocket.connected = false;
+      currentSocket.active = true;
+      useScanStore.getState().connect();
+      const first = useScanStore.getState().socket;
+
+      currentSocket = makeFakeSocket();
+      useScanStore.getState().connect();
+
+      expect(useScanStore.getState().socket).toBe(first);
     });
 
     // Rejected spec item: the work order asked for a `batch:complete` listener.
@@ -377,6 +394,21 @@ describe('useScanStore', () => {
       }
     });
 
+    test('a finished back scan is not a finished batch: saving still follows', () => {
+      useScanStore.getState().connect();
+      const state = {
+        status: 'processing_backs' as const,
+        frontScanId: 'front-1',
+        backScanId: 'back-1',
+        progress: 100,
+      };
+      useScanStore.setState({ state });
+
+      currentSocket.fire('scan:complete', { type: 'scan:complete', scanId: 'back-1', photos: 4 });
+
+      expect(useScanStore.getState().state).toEqual(state);
+    });
+
     test('ignores scan:complete in unrelated states', () => {
       useScanStore.getState().connect();
       useScanStore.setState({ state: { status: 'idle' } });
@@ -410,6 +442,42 @@ describe('useScanStore', () => {
         expect(state.message).toBe('Scanner offline');
         expect(state.recoverable).toBe(true);
       }
+    });
+
+    // The server sends state:changed first; only that carries the held fronts.
+    test('keeps the error state the server already sent', () => {
+      useScanStore.getState().connect();
+      const state = {
+        status: 'error' as const,
+        message: 'Paper jam',
+        recoverable: true,
+        batch: { frontScanId: 'front-1', photosDetected: 2, failed: 'backs' as const },
+      };
+      currentSocket.fire('state:changed', state);
+      currentSocket.fire('scan:error', {
+        type: 'scan:error',
+        scanId: 'back-1',
+        message: 'Paper jam',
+      });
+
+      expect(useScanStore.getState().state).toEqual(state);
+    });
+
+    test('a user cancel becomes a notice, not an error', async () => {
+      useScanStore.getState().connect();
+      const state = { status: 'ready_for_backs', frontScanId: 'front-1', photosDetected: 2 };
+      currentSocket.fire('state:changed', state);
+      currentSocket.fire('scan:error', {
+        type: 'scan:error',
+        scanId: 'back-1',
+        message: 'Scan cancelled by user',
+      });
+
+      expect(useScanStore.getState().state).toEqual(state as never);
+      expect(useScanStore.getState().notice).toBe('Scan cancelled');
+
+      await useScanStore.getState().startScan('back');
+      expect(useScanStore.getState().notice).toBeNull();
     });
 
     test('transitions to error state from idle', () => {
@@ -610,6 +678,69 @@ describe('useScanStore', () => {
     });
   });
 
+  describe('after a failed step that kept the fronts', () => {
+    const failed = (step: 'backs' | 'save') => ({
+      status: 'error' as const,
+      message: 'x',
+      recoverable: false,
+      batch: { frontScanId: 'front-1', photosDetected: 2, failed: step },
+    });
+
+    test('the backs can be scanned again', async () => {
+      useScanStore.getState().connect();
+      useScanStore.setState({ state: failed('backs') });
+      await useScanStore.getState().startScan('back');
+      expect(currentSocket.emit.mock.calls[0]?.[0]).toBe('scan:start');
+      expect(useScanStore.getState().state.status).toBe('scanning_backs');
+    });
+
+    test('the backs can be skipped', async () => {
+      useScanStore.getState().connect();
+      useScanStore.setState({ state: failed('backs') });
+      await useScanStore.getState().skipBacks();
+      expect(currentSocket.emit.mock.calls[0]?.[0]).toBe('scan:skip-backs');
+      expect(useScanStore.getState().state.status).toBe('saving');
+    });
+
+    test('the save can be retried', () => {
+      useScanStore.getState().connect();
+      useScanStore.setState({ state: failed('save') });
+      useScanStore.getState().retrySave();
+      expect(currentSocket.emit.mock.calls).toEqual([['scan:save']]);
+      expect(useScanStore.getState().state.status).toBe('saving');
+    });
+
+    test('retrySave does nothing when no save failed', () => {
+      useScanStore.getState().connect();
+      useScanStore.setState({ state: failed('backs') });
+      useScanStore.getState().retrySave();
+      expect(currentSocket.emit).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('action: cancelScan', () => {
+    test.each([
+      [{ status: 'scanning_fronts', scanId: 's1' }, 's1'],
+      [{ status: 'processing_fronts', scanId: 's1', progress: 5 }, 's1'],
+      [{ status: 'scanning_backs', frontScanId: 'f1', backScanId: 'b1' }, 'b1'],
+      [{ status: 'processing_backs', frontScanId: 'f1', backScanId: 'b1', progress: 5 }, 'b1'],
+    ])('emits scan:cancel with the id of the running scan: %j', (state, scanId) => {
+      useScanStore.getState().connect();
+      currentSocket.fire('state:changed', state);
+      useScanStore.getState().cancelScan();
+      expect(currentSocket.emit.mock.calls).toEqual([['scan:cancel', { scanId }]]);
+    });
+
+    test('does nothing until the server has sent the real scan id, or without a scan', async () => {
+      useScanStore.getState().connect();
+      useScanStore.getState().cancelScan();
+      await useScanStore.getState().startScan('front');
+      currentSocket.emit.mockClear();
+      useScanStore.getState().cancelScan();
+      expect(currentSocket.emit).not.toHaveBeenCalled();
+    });
+  });
+
   describe('action: checkScanner', () => {
     test('returns parsed scanner status on a successful response', async () => {
       const payload = { available: true, model: 'EPSON XP-7100', ip: '192.168.1.50' };
@@ -694,6 +825,22 @@ describe('useScanStore', () => {
 
       expect(useScanStore.getState().state).toEqual({ status: 'idle' });
       expect(useScanStore.getState().previews).toEqual(EMPTY_PREVIEWS);
+    });
+
+    test('reset also resets the server', () => {
+      useScanStore.getState().connect();
+      useScanStore.getState().reset();
+      expect(currentSocket.emit.mock.calls).toEqual([['scan:reset']]);
+    });
+
+    // socket.io buffers what is emitted offline and sends it on reconnect,
+    // which would drop fronts the server still holds.
+    test('reset sends nothing while disconnected', () => {
+      useScanStore.getState().connect();
+      currentSocket.connected = false;
+      useScanStore.getState().reset();
+      expect(currentSocket.emit).not.toHaveBeenCalled();
+      expect(useScanStore.getState().state).toEqual({ status: 'idle' });
     });
 
     test('reset does not disconnect the existing socket', () => {

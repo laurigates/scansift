@@ -81,6 +81,7 @@ class MockOrchestrator extends EventEmitter {
   isScannerReady = mock(() => Promise.resolve(true));
   reset = mock(() => undefined);
   cancelScan = mock((_scanId: string) => Promise.resolve(true));
+  skipBacks = mock(() => Promise.resolve(true));
 }
 
 // ---------------------------------------------------------------------------
@@ -292,6 +293,59 @@ describe('socket handler', () => {
       await waitFor(() => harness.orchestrator.startBackScan.mock.calls.length > 0);
       expect(harness.orchestrator.startBackScan).toHaveBeenCalledTimes(1);
       expect(harness.orchestrator.startFrontScan).not.toHaveBeenCalled();
+    });
+
+    test('scan:start with scanType=back asks for the batch to be saved afterwards', async () => {
+      const client = await connectClient(harness.port);
+      clients.push(client);
+      await client.next('state:changed');
+
+      client.socket.emit('scan:start', { scanType: 'back' });
+
+      await waitFor(() => harness.orchestrator.startBackScan.mock.calls.length > 0);
+      expect(harness.orchestrator.startBackScan).toHaveBeenCalledWith(undefined, {
+        autoSave: true,
+      });
+    });
+
+    test('scan:save, scan:reset and scan:skip-backs reach the orchestrator', async () => {
+      const client = await connectClient(harness.port);
+      clients.push(client);
+      await client.next('state:changed');
+
+      client.socket.emit('scan:save');
+      client.socket.emit('scan:skip-backs');
+      client.socket.emit('scan:reset');
+
+      await waitFor(() => harness.orchestrator.reset.mock.calls.length > 0);
+      expect(harness.orchestrator.completeBatch).toHaveBeenCalledTimes(1);
+      expect(harness.orchestrator.skipBacks).toHaveBeenCalledTimes(1);
+    });
+
+    // The client moves to its next state before the server answers, so a
+    // refused request has to send it back to the real one.
+    test.each([
+      ['scan:start', { scanType: 'front' }],
+      ['scan:start', { scanType: 'back' }],
+      ['scan:save', undefined],
+      ['scan:skip-backs', undefined],
+      ['scan:reset', undefined],
+    ])('a refused %s %j resends the current state', async (event, payload) => {
+      const refuse = () => Promise.reject(new Error('Cannot start from state: saving'));
+      harness.orchestrator.startFrontScan.mockImplementation(refuse);
+      harness.orchestrator.startBackScan.mockImplementation(refuse);
+      harness.orchestrator.completeBatch.mockImplementation(refuse);
+      harness.orchestrator.skipBacks.mockImplementation(() => Promise.resolve(false));
+      harness.orchestrator.reset.mockImplementation(() => {
+        throw new Error('Cannot reset from state: saving');
+      });
+      const client = await connectClient(harness.port);
+      clients.push(client);
+      await client.next('state:changed');
+
+      client.socket.emit(event, payload);
+
+      expect(await client.next<{ status: string }>('state:changed')).toEqual({ status: 'idle' });
     });
 
     test('scan:start swallows orchestrator errors (error event comes via orchestrator)', async () => {
