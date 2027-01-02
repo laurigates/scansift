@@ -101,7 +101,7 @@ Managed by `pre-commit` (Python-based). Hooks run automatically on commit:
 3. Biome check (lint + format)
 4. Gitleaks secret detection
 
-Install hooks: `pre-commit install` (runs automatically via `bun install` prepare script)
+Install hooks: `bun install` runs `scripts/install-hooks.sh`, which calls `pre-commit install` if the hooks are missing
 
 ## Known Limitations
 

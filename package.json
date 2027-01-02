@@ -28,7 +28,7 @@
     "format": "biome format --write .",
     "format:check": "biome format .",
     "check": "biome check --write .",
-    "prepare": "pre-commit install || true",
+    "prepare": "bash scripts/install-hooks.sh || true",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate"
   },
