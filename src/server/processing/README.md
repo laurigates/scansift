@@ -44,7 +44,11 @@ console.log(`Applied ${result.appliedEnhancements.length} enhancements`);
 
 `estimateSkewAngle(image)` returns the angle, in degrees, to rotate a crop by to
 straighten it (positive is clockwise, as in sharp's `rotate()`), or 0 when it
-has no confident estimate. It searches ±10° on a 400px greyscale copy. The scan
+has no confident estimate. It searches ±30° on a 400px greyscale copy and accepts
+an angle of 1° or more only if the outline of a photo at that angle is visible on
+at least three sides, so diagonal lines in the content are not followed. It also
+returns 0 when the crop `enhancePhoto` makes after rotating would cut the photo;
+see FR-5.2 in `docs/prds/scansift-mvp.md` for the range. The scan
 orchestrator passes estimates of 0.5° or more to `enhancePhoto` as `rotation`.
 
 ## Testing

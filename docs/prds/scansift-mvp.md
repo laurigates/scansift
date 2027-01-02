@@ -47,7 +47,7 @@ fronts by grid position, and OCR-processed to extract date metadata.
 | US-1.2 | Trigger scan from mobile phone | P0 | ✅ Implemented |
 | US-1.3 | Scan fronts then backs, auto-pair by position | P0 | ✅ Implemented |
 | US-1.4 | Real-time progress feedback with thumbnails | P0 | ✅ Implemented |
-| US-2.1 | Auto-crop and deskew detected photos | P0 | ✅ Implemented — each detected photo is cropped and deskewed on its own, up to ±10° (FR-5.2) |
+| US-2.1 | Auto-crop and deskew detected photos | P0 | ✅ Implemented — each detected photo is cropped and deskewed on its own, up to ±30° (FR-5.2) |
 | US-2.2 | Automatic contrast / white-balance enhancement | P1 | ✅ Implemented |
 | US-3.1 | OCR date extraction from photo backs | P1 | ✅ Implemented |
 | US-3.3 | Date-based folder organization, sidecar JSON | P1 | ✅ Implemented |
@@ -84,7 +84,7 @@ Any stage -> ERROR -> retry or skip
 |----|-------------|--------|
 | FR-2.1 | Detect 1-4 photos per flatbed scan | ✅ Implemented |
 | FR-2.2 | Detect photo edges in the scan | ✅ Implemented — segmentation of the scanner bed on a 100 DPI copy read through Sharp (`photo-detector.ts`), tested on synthetic scans only; the planned OpenCV.js Canny and contour analysis was not used |
-| FR-2.3 | Handle portrait and landscape orientations, rotation up to 45 deg | ⚠️ Partial — both orientations work; detection finds photos at any angle but reports axis-aligned boxes, and deskew stops at ±10° |
+| FR-2.3 | Handle portrait and landscape orientations, rotation up to 45 deg | ⚠️ Partial — both orientations work; detection finds photos at any angle but reports axis-aligned boxes, and deskew stops at ±30° by decision (see FR-5.2 under Known Drift) |
 | FR-2.4 | Assign grid positions (top-left, top-right, bottom-left, bottom-right) | ✅ Implemented |
 | FR-2.5 | Output per-photo confidence score | ✅ Implemented |
 
@@ -111,7 +111,7 @@ Any stage -> ERROR -> retry or skip
 | ID | Requirement | Status |
 |----|-------------|--------|
 | FR-5.1 | Crop to detected bounds with 2% margin (Sharp) | ⚠️ Partial — crops to detected bounds; 2% margin not applied |
-| FR-5.2 | Deskew rotation correction | ✅ Implemented — `estimateSkewAngle` in `deskew.ts` (±10°), applied by the orchestrator for estimates of 0.5° or more |
+| FR-5.2 | Deskew rotation correction | ✅ Implemented — `estimateSkewAngle` in `deskew.ts` (supported range ±30°, less for photos longer than about 1.7:1), applied by the orchestrator for estimates of 0.5° or more |
 | FR-5.3 | Auto white-balance and contrast normalization | ✅ Implemented |
 | FR-5.4 | Save as JPEG (quality 95%) with optional PNG archival | ✅ Implemented — PNG archival is opt-in (`ARCHIVE_PNG=true`), written as `.png` beside each `.jpg` |
 | FR-5.5 | Preserve original unprocessed scan in `originals/` | ⚠️ Partial — preserved under `raw/` (path drift), not `originals/` |
@@ -227,14 +227,29 @@ requirements still need implementation work.
 - **OCR (US-3.1, FR-6.1–6.4) reads English only.** `ocr.ts` loads Tesseract's
   `eng` model and parses dates with chrono-node's default (English) parser. If
   OCR fails for a photo, the photo is saved without a date.
-- **Auto-deskew (FR-5.2) corrects one angle per detected region.**
-  `src/server/processing/deskew.ts` estimates a skew of up to ±10° from each
-  crop and the orchestrator passes it to `enhancePhoto` as `rotation`. The
-  estimator has been run on synthetic scans only, not on output from a real
-  scanner.
-- **Rotation beyond ±10° (FR-2.3) is not handled.** The detector finds
-  a photo at any angle but reports an upright bounding box, and a photo lying
-  at a larger angle is saved as that box without being straightened.
+- **Auto-deskew (FR-5.2) corrects one angle per detected region, up to ±30°.**
+  `src/server/processing/deskew.ts` estimates the skew of each crop and the
+  orchestrator passes it to `enhancePhoto` as `rotation`. The range was chosen
+  from the geometry of that step: after rotating, `enhancePhoto` keeps the
+  largest upright rectangle inside the rotated crop. For a crop that fits the
+  photo this is exactly the photo while tan(skew) is at most short side / long
+  side, and past that it cuts the ends off. The limit is 33.7° for a 2:3 print
+  and 35.5° for 5:7; at 40° a 2:3 print would lose 10% of its area and at 45°
+  17%. Photos longer than about 1.7:1 reach the limit before 30° (26.6° for
+  1:2). An estimate past either limit is not applied, so the photo is saved
+  skewed but whole. On 960 synthetic crops skewed by 0.8° to 30° (crops taken
+  by the detector, 360 of them with a neighbouring photo in a corner), 34
+  were left skewed, 32 of them past the limit for their shape. The other
+  estimates were 0.1° off or less on average and 0.4° at worst, which cost at
+  most 2.7% of a photo's area. None of 400 straight photos, many with strong
+  diagonal content, was rotated. The estimator has not been run on output from
+  a real scanner.
+- **Rotation beyond ±30° (FR-2.3) is not handled.** FR-2.3 asks for 45 deg. The
+  detector finds a photo at any angle but reports an upright bounding box, and a
+  photo lying at a larger angle is saved as that box, with the bed in its
+  corners. Going further needs the photo's angle from the detector and a crop
+  to the photo's own rectangle. Near 45° the estimate also cannot tell which
+  way up the photo is.
 - **2% crop margin (FR-5.1) is unimplemented.** `cropPhoto` in
   `src/server/processing/cropper.ts`, which the orchestrator calls for every
   detected photo, extracts the raw detected bounds with no inset/outset margin.
