@@ -83,8 +83,8 @@ Any stage -> ERROR -> retry or skip
 | ID | Requirement | Status |
 |----|-------------|--------|
 | FR-2.1 | Detect 1-4 photos per flatbed scan | ✅ Implemented |
-| FR-2.2 | Detect photo edges in the scan | ✅ Implemented — Sobel edges and projection profiles on Sharp's raw pixels (`photo-detector.ts`); the planned OpenCV.js Canny and contour analysis was not used |
-| FR-2.3 | Handle portrait and landscape orientations, rotation up to 45 deg | ⚠️ Partial — both orientations work; detection finds axis-aligned regions only and deskew stops at ±10° |
+| FR-2.2 | Detect photo edges in the scan | ✅ Implemented — segmentation of the scanner bed on a 100 DPI copy read through Sharp (`photo-detector.ts`), tested on synthetic scans only; the planned OpenCV.js Canny and contour analysis was not used |
+| FR-2.3 | Handle portrait and landscape orientations, rotation up to 45 deg | ⚠️ Partial — both orientations work; detection finds photos at any angle but reports axis-aligned boxes, and deskew stops at ±10° |
 | FR-2.4 | Assign grid positions (top-left, top-right, bottom-left, bottom-right) | ✅ Implemented |
 | FR-2.5 | Output per-photo confidence score | ✅ Implemented |
 
@@ -232,9 +232,9 @@ requirements still need implementation work.
   crop and the orchestrator passes it to `enhancePhoto` as `rotation`. The
   estimator has been run on synthetic scans only, not on output from a real
   scanner.
-- **Rotation beyond ±10° (FR-2.3) is not handled.** The detector looks for
-  horizontal and vertical edges, so a photo lying at a larger angle is not
-  found as a rotated rectangle and is not straightened.
+- **Rotation beyond ±10° (FR-2.3) is not handled.** The detector finds
+  a photo at any angle but reports an upright bounding box, and a photo lying
+  at a larger angle is saved as that box without being straightened.
 - **2% crop margin (FR-5.1) is unimplemented.** `cropPhoto` in
   `src/server/processing/cropper.ts`, which the orchestrator calls for every
   detected photo, extracts the raw detected bounds with no inset/outset margin.
