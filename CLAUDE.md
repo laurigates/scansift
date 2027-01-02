@@ -77,7 +77,7 @@ scripts/                 # Developer utility scripts
 
 ## Architecture
 
-- **Client ↔ Server**: REST for commands, Socket.IO for real-time scan progress
+- **Client ↔ Server**: Socket.IO for the web client's scan commands and progress; REST for scanner status and direct API use
 - **Scanner Communication**: eSCL protocol over HTTP (industry standard for network scanners)
 - **Scanner Discovery**: Bonjour/mDNS via `bonjour-service`
 - **Image Pipeline**: Scan → Detect photos (Sharp) → Crop (Sharp) → Deskew and enhance → Pair → OCR → Store
