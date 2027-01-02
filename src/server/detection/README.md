@@ -1,18 +1,39 @@
 # Photo Detection Module
 
-This module implements photo detection using Sharp-based Sobel edge detection for identifying 1-4 photos placed on a flatbed scanner.
+This module finds 1-4 photos on a flatbed scan by separating them from the scanner bed, on pixels read through Sharp.
 
 ## Algorithm Overview
 
-The detection algorithm uses Sharp's image-processing primitives to identify rectangular photo regions:
+1. **Downscale**: Decode the scan to RGB at about 100 DPI and apply a 3×3 median filter. Every later step works on this copy, so a letter-size bed takes under 1 megapixel at any scan DPI
+2. **Bed Colour**: Take the most common level on three frames at 0", 0.25" and 0.5" from the scan border
+3. **Bed Growth**: Starting at the border, mark neighbouring pixels as bed while each is within 9 grey levels (per channel) of a running estimate of the bed next to it. The estimate follows gradual shading, so a lid shadow or uneven light is bed. The growth stops at the outline of a photo, so the photo's content does not matter. Everything not reached is content
+4. **Outline Repair**: Where an outline matches the bed the growth leaks into the photo. Steps between two bed pixels are put back as content, which keeps the rest of the outline
+5. **Border Strips**: Clear content that starts at the scan border and is at most 0.25" deep (the edge of the lid)
+6. **Pieces**: Group content into connected pieces. A strip up to 0.1" thick that joins two photos, such as a hair, is cut. Small pieces within 0.1" of each other, or of a photo, are joined. Pieces under 2" × 2" are skipped
+7. **Scale Back**: Convert the bounding boxes of the four largest pieces to scan pixels
+8. **Position Assignment**: Assign each region a distinct grid position (top-left, top-right, bottom-left, bottom-right). The region nearest a quadrant's centre claims it; a region whose quadrant is taken gets the nearest free one. A centre within 1% of the page size of a midline counts as top / left
+9. **Sorting**: Sort detected photos by position for consistent ordering
 
-1. **Grayscale Decode**: Decode the scanned image to raw greyscale once
-2. **Sobel Magnitude**: Compute the 3×3 Sobel X and Y responses per pixel and combine them as `|gx| + |gy|` clamped to 255, so both edge polarities count
-3. **Projection Profile Analysis**: Sum edge intensities along rows and columns to find horizontal and vertical edge lines bounding each photo
-4. **Region Construction**: Build candidate photo regions from intersecting edge lines, filtered by minimum size (2" × 2" at the scan DPI)
-5. **Content Filter**: Keep a candidate only when at least half of its sampled pixels differ from the page background (median grey level along the image border) by more than 25 grey levels
-6. **Position Assignment**: Assign each region a distinct grid position (top-left, top-right, bottom-left, bottom-right). The region nearest a quadrant's centre claims it; a region whose quadrant is taken gets the nearest free one. A centre within 1% of the page size of a midline counts as top / left
-7. **Sorting**: Sort detected photos by position for consistent ordering
+Connected pieces are used rather than an XY cut because they also separate layouts that no straight line across the scan divides, and skewed photos whose bounding boxes overlap.
+
+## Warnings
+
+`warnings` in the result lists what was found but not returned, or is doubtful. The detector also logs it, because the scan orchestrator does not read the field.
+
+- No photos detected
+- More than four photos found; the ones not returned are listed
+- A region over 0.5" × 0.5" skipped for being smaller than 2" × 2"
+- Separate pieces joined into one photo
+- Photos separated by cutting a thin strip
+- A region that fills less than 90% of its tightest rotated rectangle (touching photos, or part of a photo missing)
+
+## Limits
+
+Tested on synthetic scans only; no scans from a real scanner were available, and the thresholds are not tuned to one.
+
+- A photo needs an outline at least about 12 grey levels from the bed (14-18 on a noisy scan). Below that it is not found, or only its darker content is. A white print border that matches the bed is cropped off.
+- Photos that touch along an edge are returned as one region. There is a warning only if the result is not a rectangle.
+- Bounds are accurate to about 0.04" (12 px at 300 DPI) when the outline is visible.
 
 ## Files
 
@@ -63,10 +84,7 @@ try {
 
 ### Detection Parameters
 
-- **Sobel Kernels**: 3×3 X kernel `[-1,0,1,-2,0,2,-1,0,1]`, 3×3 Y kernel `[-1,-2,-1,0,0,0,1,2,1]`
-- **Edge Magnitude**: `|gx| + |gy|` clamped to 0-255, computed on the raw greyscale pixels
-- **Content Filter**: grey-level delta 25 from the border median, minimum content fraction 0.5
-- **Minimum Photo Area**: 2" × 2" at the scan DPI (e.g. 600×600 px at 300 DPI)
+Named constants at the top of `photo-detector.ts`, in hundredths of an inch or grey levels.
 
 ## Testing
 
@@ -79,6 +97,7 @@ Located in `tests/detection/photo-detector.test.ts`:
 - Grid position assignment
 - DPI handling
 - Edge cases (empty scanner, invalid images, too-small regions)
+- Segmentation: close, minimum-size, mixed-size, skewed, light and border-touching photos, uneven backgrounds, warnings
 
 ### Running Tests
 
@@ -93,15 +112,11 @@ bun test --coverage tests/detection/
 
 ## Performance
 
-Typical processing times (on M1 MacBook Pro):
-
-- 300 DPI image (3000×3000px): ~100-200ms
-- 600 DPI image (6000×6000px): ~400-800ms
+About 0.2 s for a letter-size scan at 300, 600 or 1200 DPI (4-core Linux VM). The size of the working buffers does not depend on the DPI.
 
 ## Future Improvements
 
 1. **Machine Learning**: Use a trained model for more accurate photo detection
 2. **Perspective Correction**: Detect and correct skewed photos
 3. **Multi-threading**: Process detection in parallel for multiple images
-4. **Adaptive Thresholding**: Dynamically adjust detection parameters based on image characteristics
-5. **Photo Separation**: Detect multiple photos that are touching or overlapping
+4. **Photo Separation**: Detect multiple photos that are touching or overlapping

@@ -9,7 +9,7 @@ domain: image-processing
 # ADR-002: Image Processing Pipeline
 
 > **Amended 2026-12-23.** Photo detection does not use OpenCV.js. It runs on
-> Sharp's raw pixels with Sobel edges and projection profiles
+> Sharp's raw pixels by segmenting the scanner bed
 > (`src/server/detection/README.md`), and OpenCV.js is not a dependency. The
 > detection sections below record the original decision. The choices of Sharp
 > for enhancement and Tesseract.js for OCR still hold.

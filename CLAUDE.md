@@ -61,7 +61,7 @@ src/
 │   ├── stores/          # Zustand state stores
 │   └── styles/          # Tailwind CSS
 ├── server/              # Fastify backend
-│   ├── detection/       # Photo detection via Sharp-based Sobel edge detection
+│   ├── detection/       # Photo detection: separates photos from the scanner bed (Sharp)
 │   ├── processing/      # Cropping, deskew, enhancement, pairing, OCR, file organization
 │   ├── routes/          # REST API endpoints (/api/...)
 │   ├── services/        # Scanner discovery (mDNS), eSCL client, scan orchestrator

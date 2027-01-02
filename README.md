@@ -18,7 +18,7 @@
 ## Features
 
 - **Scanner Discovery**: Automatic detection of eSCL-compatible scanners via mDNS/Bonjour
-- **Photo Detection**: Intelligent detection and cropping of multiple photos per scan using edge analysis
+- **Photo Detection**: Intelligent detection and cropping of multiple photos per scan by separating them from the scanner bed
 - **Batch Processing**: Scan multiple photos at once and automatically separate them
 - **Real-time Progress**: WebSocket-based UI updates during scanning and processing
 - **Date Extraction**: OCR-based detection of dates from photo backs
@@ -95,7 +95,7 @@ src/
 │   ├── stores/       # Zustand state stores
 │   └── styles/       # CSS and Tailwind
 ├── server/           # Fastify backend
-│   ├── detection/    # Photo detection (Sharp, Sobel edges)
+│   ├── detection/    # Photo detection (Sharp, bed segmentation)
 │   ├── processing/   # Image processing pipeline
 │   ├── routes/       # REST API endpoints
 │   ├── services/     # Scanner client, scan orchestrator

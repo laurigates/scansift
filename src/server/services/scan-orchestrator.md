@@ -218,7 +218,7 @@ import { discoverScanners } from './scanner/discovery';
 import { detectPhotos } from '../detection/photo-detector';
 ```
 
-- Detects 1-4 photos using edge detection
+- Detects 1-4 photos by separating them from the scanner bed
 - Assigns grid positions (top-left, top-right, etc.)
 
 ### Photo Cropping
