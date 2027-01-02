@@ -77,8 +77,12 @@ async function runFullScanWorkflow() {
     // Check if error is recoverable
     const state = orchestrator.getState();
     if (state.status === 'error' && state.recoverable) {
-      console.log('Error is recoverable. You can try again.');
-      orchestrator.reset();
+      // Held fronts survive a failed back scan or save; reset() would drop them.
+      console.log(
+        state.batch
+          ? 'The fronts are kept. Retry startBackScan() or completeBatch().'
+          : 'Error is recoverable. Retry startFrontScan().',
+      );
     }
   }
 }

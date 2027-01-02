@@ -79,6 +79,10 @@ bun test --coverage      # With coverage
 bun run test:e2e         # Playwright E2E tests
 ```
 
+The E2E tests need Google Chrome installed, and `bunx playwright install webkit`
+for the `Mobile Safari` project. They use ports 3100 and 3101; set `E2E_PORT` to
+move them.
+
 ### Building
 
 ```bash

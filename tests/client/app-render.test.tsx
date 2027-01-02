@@ -45,7 +45,7 @@ beforeAll(() => {
 afterEach(() => {
   rtl.cleanup();
   fetchMock.mockClear();
-  useScanStore.setState({ state: { status: 'idle' }, socket: null, previews: [] });
+  useScanStore.setState({ state: { status: 'idle' }, socket: null, previews: [], notice: null });
 });
 
 afterAll(async () => {
@@ -148,5 +148,74 @@ describe('client render', () => {
 
     rtl.fireEvent.click(view.getByRole('button', { name: 'Close lightbox' }));
     expect(view.queryByRole('dialog')).toBeNull();
+  });
+
+  test('offers Cancel during a scan, once the real scan id is known', async () => {
+    const view = rtl.render(<App />);
+    await view.findByText('Scanner Connected');
+    const cancelScan = mock(() => {});
+    const original = useScanStore.getState().cancelScan;
+
+    rtl.act(() => {
+      useScanStore.setState({ cancelScan, state: { status: 'scanning_fronts', scanId: 'pending' } });
+    });
+    expect(view.getByRole('button', { name: 'Cancel scan' })).toHaveProperty('disabled', true);
+
+    rtl.act(() => {
+      useScanStore.setState({ state: { status: 'scanning_fronts', scanId: 'scan-1' } });
+    });
+    rtl.fireEvent.click(view.getByRole('button', { name: 'Cancel scan' }));
+    expect(cancelScan).toHaveBeenCalledTimes(1);
+
+    rtl.act(() => {
+      useScanStore.setState({
+        cancelScan: original,
+        state: { status: 'idle' },
+        notice: 'Scan cancelled',
+      });
+    });
+    expect(view.getByText('Scan cancelled')).toBeDefined();
+    expect(view.queryByText(/^Error/)).toBeNull();
+    expect(view.queryByRole('button', { name: 'Cancel scan' })).toBeNull();
+  });
+
+  test('after a failed back scan, shows the error and keeps both ways forward', async () => {
+    const view = rtl.render(<App />);
+    await view.findByText('Scanner Connected');
+
+    rtl.act(() => {
+      useScanStore.setState({
+        state: {
+          status: 'error',
+          message: 'Paper jam',
+          recoverable: true,
+          batch: { frontScanId: 'front-1', photosDetected: 2, failed: 'backs' },
+        },
+      });
+    });
+    expect(view.getByText('Error: Paper jam')).toBeDefined();
+    expect(view.getByRole('button', { name: 'Scan Backs' })).toBeDefined();
+    expect(
+      view.getByRole('button', { name: 'Skip scanning backs and save with fronts only' }),
+    ).toBeDefined();
+    expect(view.queryByRole('button', { name: 'Scan Fronts' })).toBeNull();
+  });
+
+  test('after a failed save, offers to save again', async () => {
+    const view = rtl.render(<App />);
+    await view.findByText('Scanner Connected');
+
+    rtl.act(() => {
+      useScanStore.setState({
+        state: {
+          status: 'error',
+          message: 'Disk full',
+          recoverable: false,
+          batch: { frontScanId: 'front-1', photosDetected: 2, failed: 'save' },
+        },
+      });
+    });
+    expect(view.getByRole('button', { name: 'Save Again' })).toBeDefined();
+    expect(view.getByRole('button', { name: 'Discard this batch and start over' })).toBeDefined();
   });
 });

@@ -42,10 +42,7 @@ const getErrorStatusCode = (error: Error): number => {
     }
   }
   // State validation errors
-  if (error.message.includes('Cannot start') || error.message.includes('Must complete')) {
-    return 409;
-  }
-  if (error.message.includes('No front scan')) {
+  if (/Cannot (start|complete|reset)|Must complete|No front scan/.test(error.message)) {
     return 409;
   }
   return 500;
@@ -279,7 +276,7 @@ export const registerScanRoutes = async (app: FastifyInstance) => {
       };
     } catch (error) {
       request.log.error(error, 'Reset failed');
-      return reply.status(500).send({
+      return reply.status(getErrorStatusCode(error as Error)).send({
         error: 'Reset failed',
         message: error instanceof Error ? error.message : 'Unknown error',
       });

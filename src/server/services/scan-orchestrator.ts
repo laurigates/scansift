@@ -16,13 +16,14 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { PROGRESS_WEIGHTS, TIMEOUTS } from '@shared/constants';
+import { PROGRESS_WEIGHTS, SCAN_CANCELLED_MESSAGE, TIMEOUTS } from '@shared/constants';
 // Import types
 import type {
   BatchResult,
   CroppedPhoto,
   DetectedPhoto,
   EnhancementOptions,
+  HeldBatch,
   PhotoMetadata,
   PhotoPair,
   ScanOptions,
@@ -100,6 +101,19 @@ interface SavedPairPaths {
 }
 
 /**
+ * A batch whose save has started. Kept when the save fails, so a retry
+ * continues after the last pair written instead of writing all pairs again.
+ */
+interface PendingSave {
+  batchId: string;
+  /** The back scan the pairs were built from. */
+  back: ScanResult | null;
+  photoPairs: PhotoPair[];
+  /** Paths of the pairs already written, in photoPairs order. */
+  savedPaths: SavedPairPaths[];
+}
+
+/**
  * Events emitted by the orchestrator for UI updates
  */
 export interface OrchestratorEvents {
@@ -124,8 +138,6 @@ const DEFAULT_SCAN_OPTIONS: ScanOptions = {
  * Default output directory for saved photos
  */
 const DEFAULT_OUTPUT_DIR = './scanned-photos';
-
-const SCAN_CANCELLED_MESSAGE = 'Scan cancelled by user';
 
 /**
  * Smallest estimated skew, in degrees, that is corrected. Rotating resamples
@@ -170,16 +182,15 @@ export class ScanOrchestrator extends EventEmitter {
   /** When the current batch's front scan was requested; null between batches. */
   private batchStartedAt: Date | null = null;
 
+  private pendingSave: PendingSave | null = null;
+
   /**
-   * Registry of in-flight scan jobs, keyed by scanId.
-   *
-   * Populated when the eSCL job URL becomes available (via the
-   * onJobCreated callback to performScan) and cleared when the scan
-   * completes, errors, or is cancelled. Used by cancelScan() to
-   * dispatch an eSCL DELETE against the active job.
+   * In-flight scans, keyed by scanId, from the start of startFrontScan or
+   * startBackScan until it stores a result, fails or is cancelled. jobUrl is
+   * set only while an eSCL job exists, which is what a cancel has to DELETE.
    */
-  private activeScans = new Map<string, { jobUrl: string }>();
-  // scanIds cancelled by cancelScan() whose startFrontScan/startBackScan call
+  private activeScans = new Map<string, { jobUrl?: string }>();
+  // scanIds abandoned by abortScan() whose startFrontScan/startBackScan call
   // has not unwound yet. Entries are removed when that call's catch runs.
   private cancelledScans = new Set<string>();
 
@@ -237,14 +248,21 @@ export class ScanOrchestrator extends EventEmitter {
    * @throws DetectionError if no photos detected
    */
   async startFrontScan(options?: ScanOptions): Promise<ScanResult> {
-    // Validate state
-    if (this.state.status !== 'idle') {
+    // Validate state. After an error, held fronts have to be saved or reset
+    // first; an error without them has nothing to lose.
+    const { status } = this.state;
+    const canStart =
+      status === 'idle' ||
+      status === 'complete' ||
+      (status === 'error' && this._frontScanResult === null);
+    if (!canStart) {
       throw new Error(`Cannot start front scan from state: ${this.state.status}`);
     }
 
     const scanId = randomUUID();
     const mergedOptions = { ...DEFAULT_SCAN_OPTIONS, ...options };
     this.batchStartedAt = new Date();
+    this.activeScans.set(scanId, {});
 
     try {
       // Update state to scanning
@@ -253,6 +271,7 @@ export class ScanOrchestrator extends EventEmitter {
 
       // Discover scanner
       const scanner = await this.ensureScanner();
+      this.throwIfCancelled(scanId);
 
       // Perform scan
       const rawImage = await this.performScan(scanner, mergedOptions, scanId, 'front');
@@ -260,6 +279,7 @@ export class ScanOrchestrator extends EventEmitter {
 
       // Save raw scan
       const rawImagePath = await this.saveRawScan(rawImage, scanId, 'front');
+      this.throwIfCancelled(scanId);
 
       // Update state to processing
       this.updateState({
@@ -271,6 +291,7 @@ export class ScanOrchestrator extends EventEmitter {
       // Detect photos
       this.emit('scan:progress', scanId, PROGRESS_WEIGHTS.DETECTION_COMPLETE);
       const detectionResult = await this.detectPhotos(rawImage, mergedOptions.resolution);
+      this.throwIfCancelled(scanId);
 
       if (detectionResult.photos.length === 0) {
         throw new DetectionError('No photos detected in scan', 0);
@@ -284,6 +305,7 @@ export class ScanOrchestrator extends EventEmitter {
         detectionResult.photos,
         scanId,
       );
+      this.throwIfCancelled(scanId);
 
       this.emit('scan:progress', scanId, 100);
 
@@ -313,28 +335,36 @@ export class ScanOrchestrator extends EventEmitter {
 
       return scanResult;
     } catch (error) {
-      // cancelScan() already reset the state and emitted scan:error
+      // Whoever cancelled the scan already set the state and emitted.
       if (this.cancelledScans.delete(scanId)) {
         throw new Error(SCAN_CANCELLED_MESSAGE);
       }
       this.handleError(scanId, error as Error);
       throw error;
+    } finally {
+      this.activeScans.delete(scanId);
     }
   }
 
   /**
    * Start back scan operation
    *
-   * Must be called after front scan completes.
+   * Must be called after front scan completes. Also accepted after a failed
+   * back scan or save, as long as the fronts are still held.
    *
    * @param options - Scan options (uses same as front scan if not specified)
+   * @param behaviour.autoSave - Go straight on to pairing and saving, without
+   *   returning to ready_for_backs for a separate completeBatch() call
    * @returns Promise resolving to scan result with detected photos
    * @throws Error if front scan hasn't been completed
    * @throws ScannerError if no scanner found
    */
-  async startBackScan(options?: ScanOptions): Promise<ScanResult> {
+  async startBackScan(
+    options?: ScanOptions,
+    { autoSave = false }: { autoSave?: boolean } = {},
+  ): Promise<ScanResult> {
     // Validate state
-    if (this.state.status !== 'ready_for_backs') {
+    if (!this.isHoldingFronts()) {
       throw new Error(
         `Cannot start back scan from state: ${this.state.status}. Must complete front scan first.`,
       );
@@ -346,6 +376,8 @@ export class ScanOrchestrator extends EventEmitter {
 
     const scanId = randomUUID();
     const mergedOptions = { ...DEFAULT_SCAN_OPTIONS, ...options };
+    this.activeScans.set(scanId, {});
+    let scanResult: ScanResult;
 
     try {
       // Update state to scanning backs
@@ -358,6 +390,7 @@ export class ScanOrchestrator extends EventEmitter {
 
       // Discover scanner
       const scanner = await this.ensureScanner();
+      this.throwIfCancelled(scanId);
 
       // Perform scan
       const rawImage = await this.performScan(scanner, mergedOptions, scanId, 'back');
@@ -365,6 +398,7 @@ export class ScanOrchestrator extends EventEmitter {
 
       // Save raw scan
       const rawImagePath = await this.saveRawScan(rawImage, scanId, 'back');
+      this.throwIfCancelled(scanId);
 
       // Update state to processing
       this.updateState({
@@ -377,6 +411,7 @@ export class ScanOrchestrator extends EventEmitter {
       // Detect photos
       this.emit('scan:progress', scanId, PROGRESS_WEIGHTS.DETECTION_COMPLETE);
       const detectionResult = await this.detectPhotos(rawImage, mergedOptions.resolution);
+      this.throwIfCancelled(scanId);
 
       if (detectionResult.photos.length === 0) {
         throw new DetectionError('No photos detected in back scan', 0);
@@ -390,11 +425,12 @@ export class ScanOrchestrator extends EventEmitter {
         detectionResult.photos,
         scanId,
       );
+      this.throwIfCancelled(scanId);
 
       this.emit('scan:progress', scanId, 100);
 
       // Create scan result
-      const scanResult: ScanResult = {
+      scanResult = {
         scanId,
         photosDetected: detectedPhotos.length,
         rawImagePath,
@@ -410,131 +446,174 @@ export class ScanOrchestrator extends EventEmitter {
 
       this.emit('scan:complete', scanId, detectedPhotos.length);
 
-      // Automatically transition to ready state (user will call completeBatch)
-      this.updateState({
-        status: 'ready_for_backs',
-        frontScanId: this._frontScanResult.scanId,
-        photosDetected: this._frontScanResult.photosDetected,
-      });
-
-      return scanResult;
+      // Without autoSave the caller finishes the batch with completeBatch()
+      if (!autoSave) {
+        this.updateState({
+          status: 'ready_for_backs',
+          frontScanId: this._frontScanResult.scanId,
+          photosDetected: this._frontScanResult.photosDetected,
+        });
+      }
     } catch (error) {
-      // cancelScan() already reset the state and emitted scan:error
+      // Whoever cancelled the scan already set the state and emitted.
       if (this.cancelledScans.delete(scanId)) {
         throw new Error(SCAN_CANCELLED_MESSAGE);
       }
-      this.handleError(scanId, error as Error);
+      this.handleError(scanId, error as Error, 'backs');
       throw error;
+    } finally {
+      this.activeScans.delete(scanId);
     }
+
+    if (autoSave) {
+      await this.saveBatch(this._frontScanResult);
+    }
+    return scanResult;
   }
 
   /**
    * Complete batch: pair fronts with backs and save to filesystem
    *
+   * After a failed save, calling it again writes only the pairs still missing.
+   *
    * @returns Promise resolving to batch result
-   * @throws Error if no front scan available
+   * @throws Error if no front scan available, or while scanning or saving
    */
   async completeBatch(): Promise<BatchResult> {
     if (!this._frontScanResult) {
       throw new Error('No front scan result available to complete batch');
     }
-
-    const batchId = randomUUID();
-
-    try {
-      // Update state to saving
-      this.updateState({ status: 'saving', batchId });
-
-      // Pair photos. pairPhotos logs its own warnings (duplicate positions,
-      // count mismatch, backs without a front). With the dimensions of both
-      // scans it tolerates a photo shifting between the two passes.
-      const frontDimensions = this._frontScanResult.imageDimensions;
-      const backDimensions = this.backScanResult?.imageDimensions;
-      const { pairs: photoPairs } = pairPhotos(
-        this._frontScanResult.detectedPhotos.map(toCroppedPhoto),
-        (this.backScanResult?.detectedPhotos ?? []).map(toCroppedPhoto),
-        {
-          ...(frontDimensions && { frontDimensions }),
-          ...(backDimensions && { backDimensions }),
-        },
-      );
-
-      // Enrich pairs with OCR metadata (run in parallel across all photo sides)
-      await Promise.all(
-        photoPairs.flatMap((pair) => {
-          const tasks = [
-            this.enrichWithOcr(pair.front.image).then((meta) => {
-              pair.front.metadata = meta;
-            }),
-          ];
-          if (pair.back) {
-            const back = pair.back;
-            tasks.push(
-              this.enrichWithOcr(back.image).then((meta) => {
-                back.metadata = meta;
-              }),
-            );
-          }
-          return tasks;
-        }),
-      );
-
-      // Photos are organized by extracted date under processed/
-      const batchDir = join(this.outputDirectory, PROCESSED_DIR);
-
-      // Save pairs one at a time: each pair's sequence number is read from
-      // the files already in its target directory.
-      let savedCount = 0;
-      const savedPaths: SavedPairPaths[] = [];
-      for (const pair of photoPairs) {
-        savedPaths.push(await this.savePair(pair, batchId, this._frontScanResult.timestamp));
-        savedCount++;
-      }
-
-      this.persistBatch(batchId, batchDir, photoPairs, savedPaths);
-
-      // Create result
-      const result: BatchResult = {
-        batchId,
-        pairsSaved: savedCount,
-        totalPhotos:
-          this._frontScanResult.photosDetected + (this.backScanResult?.photosDetected ?? 0),
-        outputDirectory: batchDir,
-        timestamp: new Date(),
-      };
-
-      // Update state to complete
-      this.updateState({
-        status: 'complete',
-        batchId,
-        photosSaved: savedCount,
-      });
-
-      this.emit('batch:complete', result);
-
-      // Reset for next batch
-      this.reset();
-
-      return result;
-    } catch (error) {
-      this.handleError(batchId, error as Error);
-      throw error;
+    if (!this.isHoldingFronts()) {
+      throw new Error(`Cannot complete batch from state: ${this.state.status}`);
     }
+    return this.saveBatch(this._frontScanResult);
   }
 
   /**
-   * Reset orchestrator to idle state
+   * Reset orchestrator to idle state, abandoning any scan in flight.
+   *
+   * @throws Error while a batch is being saved: its files are already being
+   *   written, and the save ends in complete or error on its own
    */
   reset(): void {
-    this._frontScanResult = null;
-    this.backScanResult = null;
-    this.batchStartedAt = null;
+    if (this.state.status === 'saving') {
+      throw new Error('Cannot reset from state: saving');
+    }
+    for (const scanId of [...this.activeScans.keys()]) {
+      void this.abortScan(scanId);
+    }
+    this.clearBatch();
     this.updateState({ status: 'idle' });
   }
 
   // ============================================================================
   // Private helper methods
   // ============================================================================
+
+  /**
+   * Whether the workflow is waiting, with fronts in hand, for the next step:
+   * scan backs, skip them, or save.
+   */
+  private isHoldingFronts(): boolean {
+    const { status } = this.state;
+    return this._frontScanResult !== null && (status === 'ready_for_backs' || status === 'error');
+  }
+
+  private clearBatch(): void {
+    this._frontScanResult = null;
+    this.backScanResult = null;
+    this.batchStartedAt = null;
+    this.pendingSave = null;
+  }
+
+  /**
+   * Pair the fronts with the current back scan, if any, run OCR and save.
+   * Callers check the state; the switch to `saving` here is synchronous.
+   */
+  private async saveBatch(front: ScanResult): Promise<BatchResult> {
+    const back = this.backScanResult;
+    if (this.pendingSave?.back !== back) {
+      this.pendingSave = null;
+    }
+    const batchId = this.pendingSave?.batchId ?? randomUUID();
+
+    try {
+      this.updateState({ status: 'saving', batchId });
+
+      this.pendingSave ??= {
+        batchId,
+        back,
+        photoPairs: await this.pairAndRead(front, back),
+        savedPaths: [],
+      };
+      const { photoPairs, savedPaths } = this.pendingSave;
+
+      // Photos are organized by extracted date under processed/
+      const batchDir = join(this.outputDirectory, PROCESSED_DIR);
+
+      // Save pairs one at a time: each pair's sequence number is read from
+      // the files already in its target directory.
+      for (const pair of photoPairs.slice(savedPaths.length)) {
+        savedPaths.push(await this.savePair(pair, batchId, front.timestamp));
+      }
+
+      this.persistBatch(batchId, batchDir, photoPairs, savedPaths);
+
+      const result: BatchResult = {
+        batchId,
+        pairsSaved: savedPaths.length,
+        totalPhotos: front.photosDetected + (back?.photosDetected ?? 0),
+        outputDirectory: batchDir,
+        timestamp: new Date(),
+      };
+
+      // Stays complete, so the result can be shown, until reset() or the next
+      // front scan.
+      this.clearBatch();
+      this.updateState({
+        status: 'complete',
+        batchId,
+        photosSaved: savedPaths.length,
+      });
+
+      this.emit('batch:complete', result);
+
+      return result;
+    } catch (error) {
+      this.handleError(batchId, error as Error, 'save');
+      throw error;
+    }
+  }
+
+  /**
+   * Pair fronts with backs and read text and dates from every photo side.
+   */
+  private async pairAndRead(front: ScanResult, back: ScanResult | null): Promise<PhotoPair[]> {
+    // pairPhotos logs its own warnings (duplicate positions, count mismatch,
+    // backs without a front). With the dimensions of both scans it tolerates a
+    // photo shifting between the two passes.
+    const frontDimensions = front.imageDimensions;
+    const backDimensions = back?.imageDimensions;
+    const { pairs: photoPairs } = pairPhotos(
+      front.detectedPhotos.map(toCroppedPhoto),
+      (back?.detectedPhotos ?? []).map(toCroppedPhoto),
+      {
+        ...(frontDimensions && { frontDimensions }),
+        ...(backDimensions && { backDimensions }),
+      },
+    );
+
+    // Enrich pairs with OCR metadata (run in parallel across all photo sides)
+    await Promise.all(
+      photoPairs
+        .flatMap((pair) => (pair.back ? [pair.front, pair.back] : [pair.front]))
+        .map(async (side) => {
+          side.metadata = await this.enrichWithOcr(side.image);
+        }),
+    );
+
+    return photoPairs;
+  }
 
   /**
    * Update state and emit change event
@@ -545,9 +624,11 @@ export class ScanOrchestrator extends EventEmitter {
   }
 
   /**
-   * Handle error and update state
+   * Handle error and update state. Fronts already scanned are kept and named
+   * in the error state, together with the step that failed.
    */
-  private handleError(scanId: string, error: Error): void {
+  private handleError(scanId: string, error: Error, failed: HeldBatch['failed'] = 'backs'): void {
+    const front = this._frontScanResult;
     const isRecoverable =
       error instanceof ScannerError ||
       error instanceof DetectionError ||
@@ -557,6 +638,9 @@ export class ScanOrchestrator extends EventEmitter {
       status: 'error',
       message: error.message,
       recoverable: isRecoverable,
+      ...(front && {
+        batch: { frontScanId: front.scanId, photosDetected: front.photosDetected, failed },
+      }),
     });
 
     this.emit('scan:error', scanId, error);
@@ -601,6 +685,7 @@ export class ScanOrchestrator extends EventEmitter {
 
     // Progress callback that maps eSCL stages to overall progress
     const progressCallback: ScanProgressCallback = (stage, progress) => {
+      if (this.cancelledScans.has(scanId)) return;
       let overallProgress = 0;
       switch (stage) {
         case 'initiating':
@@ -619,10 +704,15 @@ export class ScanOrchestrator extends EventEmitter {
       this.emit('scan:progress', scanId, overallProgress);
     };
 
-    // Register the job URL in the active-scans map as soon as the eSCL
-    // job is created so cancelScan() can dispatch an eSCL DELETE against it.
+    // Record the job URL as soon as the eSCL job is created, so a cancel can
+    // DELETE it. A scan cancelled before this point deletes it right away.
     const onJobCreated = (jobUrl: string) => {
-      this.activeScans.set(scanId, { jobUrl });
+      const active = this.activeScans.get(scanId);
+      if (active) {
+        active.jobUrl = jobUrl;
+      } else {
+        void this.deleteJob(jobUrl);
+      }
     };
 
     try {
@@ -642,50 +732,73 @@ export class ScanOrchestrator extends EventEmitter {
 
       return imageBuffer;
     } finally {
-      this.activeScans.delete(scanId);
+      // The job is over; a later cancel has nothing to DELETE.
+      delete this.activeScans.get(scanId)?.jobUrl;
     }
   }
 
   /**
-   * Cancel an in-flight scan by scanId.
+   * Cancel an in-flight scan by scanId, in any phase from discovery to
+   * processing.
    *
-   * Dispatches an eSCL DELETE against the registered job URL (best-effort)
-   * and resets the orchestrator to idle state. Safe to call when no scan
-   * matches the scanId — that path is a no-op.
+   * A cancelled front scan goes back to idle. A cancelled back scan goes back
+   * to ready_for_backs with the fronts kept. Resolves once the eSCL DELETE, if
+   * one was needed, is done; the state changes before that. A scanId that
+   * matches no scan in flight is a no-op.
    *
-   * @returns true if a matching scan was cancelled, false if the scanId
-   *          was not in the active-scans registry.
+   * @returns true if a matching scan was cancelled, false otherwise.
    */
   async cancelScan(scanId: string): Promise<boolean> {
-    const active = this.activeScans.get(scanId);
-    if (!active) {
+    if (!this.activeScans.has(scanId)) {
       logger.debug({ scanId }, 'cancelScan called for unknown scanId');
       return false;
     }
 
-    logger.info({ scanId, jobUrl: active.jobUrl }, 'Cancelling scan');
+    logger.info({ scanId }, 'Cancelling scan');
+    const jobDeleted = this.abortScan(scanId);
 
-    // Mark the scanId before awaiting the DELETE. The in-flight performScan
-    // call settles at some point (a document, a scanner error or a timeout),
-    // possibly while the DELETE is still pending; the mark makes
-    // startFrontScan/startBackScan stop there without touching the state or
-    // emitting again.
-    this.cancelledScans.add(scanId);
-
-    // Best-effort cancel — cancelScanJob never throws (see escl-client.ts)
-    await this.cancelScanJob(active.jobUrl);
-
-    this.activeScans.delete(scanId);
-
-    // Move back to idle so the UI can start fresh.
-    this.updateState({ status: 'idle' });
+    const front = this._frontScanResult;
+    this.updateState(
+      front
+        ? {
+            status: 'ready_for_backs',
+            frontScanId: front.scanId,
+            photosDetected: front.photosDetected,
+          }
+        : { status: 'idle' },
+    );
     this.emit('scan:error', scanId, new Error(SCAN_CANCELLED_MESSAGE));
 
+    await jobDeleted;
     return true;
   }
 
   /**
-   * Stop a scan whose eSCL call returned a document after cancelScan() ran.
+   * Abandon an in-flight scan and DELETE its eSCL job, if it has one.
+   *
+   * The scan's own call settles later (a document, a scanner error or a
+   * timeout). The mark makes startFrontScan/startBackScan stop there without
+   * storing a result, touching the state or emitting. The caller sets the
+   * state that follows.
+   */
+  private abortScan(scanId: string): Promise<void> {
+    const jobUrl = this.activeScans.get(scanId)?.jobUrl;
+    this.cancelledScans.add(scanId);
+    this.activeScans.delete(scanId);
+    return jobUrl ? this.deleteJob(jobUrl) : Promise.resolve();
+  }
+
+  /** DELETE an eSCL job, best effort. */
+  private async deleteJob(jobUrl: string): Promise<void> {
+    try {
+      await this.cancelScanJob(jobUrl);
+    } catch (error) {
+      logger.warn({ jobUrl, err: error }, 'Failed to delete scan job');
+    }
+  }
+
+  /**
+   * Stop a scan that was abandoned while the awaited step was running.
    */
   private throwIfCancelled(scanId: string): void {
     if (this.cancelledScans.has(scanId)) {
@@ -694,34 +807,30 @@ export class ScanOrchestrator extends EventEmitter {
   }
 
   /**
-   * Skip the back-scanning stage entirely and proceed straight to pairing
-   * with the front scans only. Valid transitions:
-   *   ready_for_backs  → pairing (front-only pairs)
-   *   scanning_backs   → cancels the in-flight back scan first, then pairs
+   * Skip the backs: pair and save the front scans only. Accepted while fronts
+   * are waiting for backs, after a failed back scan, and during a back scan,
+   * which is abandoned first.
    *
-   * @returns true if skipBacks transitioned the state, false otherwise
-   *          (e.g., wrong state, no front scan result).
+   * @returns true once the batch is saved, false when there is nothing to skip
+   * @throws StorageError when the save fails; the fronts are kept
    */
   async skipBacks(): Promise<boolean> {
-    const currentStatus = this.state.status;
-    if (currentStatus !== 'ready_for_backs' && currentStatus !== 'scanning_backs') {
-      logger.warn(
-        { state: currentStatus },
-        'skipBacks called from an invalid state — must be ready_for_backs or scanning_backs',
-      );
+    const { status } = this.state;
+    const front = this._frontScanResult;
+    const scanningBacks = status === 'scanning_backs' || status === 'processing_backs';
+    if (!front || !(scanningBacks || this.isHoldingFronts())) {
+      logger.warn({ state: status }, 'skipBacks called without fronts waiting for backs');
       return false;
     }
 
-    // If a back scan is in flight, cancel its eSCL job first. We reuse the
-    // active-scans registry — there should be at most one entry, but defend
-    // against odd states by iterating.
-    for (const [scanId, { jobUrl }] of this.activeScans) {
-      logger.info({ scanId, jobUrl }, 'skipBacks: cancelling in-flight back scan');
-      await this.cancelScanJob(jobUrl);
-      this.activeScans.delete(scanId);
+    // Not awaited: an unresponsive scanner must not hold up the save.
+    for (const scanId of [...this.activeScans.keys()]) {
+      void this.abortScan(scanId);
     }
 
-    logger.info('skipBacks: proceeding to front-only pairing');
+    logger.info('skipBacks: saving fronts only');
+    this.backScanResult = null;
+    await this.saveBatch(front);
     return true;
   }
 

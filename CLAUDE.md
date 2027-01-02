@@ -38,7 +38,7 @@ bun test                 # Run unit/integration tests
 bun test --watch         # Watch mode
 bun test --coverage      # With coverage
 bun run test:integration # Integration tests only
-bun run test:e2e         # Playwright E2E tests
+bun run test:e2e         # Playwright E2E tests (add --project chromium for Chrome only)
 bun run test:e2e:ui      # Playwright UI mode
 
 # Code Quality
@@ -77,7 +77,7 @@ scripts/                 # Developer utility scripts
 
 ## Architecture
 
-- **Client ↔ Server**: REST for commands, Socket.IO for real-time scan progress
+- **Client ↔ Server**: Socket.IO for the web client's scan commands and progress; REST for scanner status and direct API use
 - **Scanner Communication**: eSCL protocol over HTTP (industry standard for network scanners)
 - **Scanner Discovery**: Bonjour/mDNS via `bonjour-service`
 - **Image Pipeline**: Scan → Detect photos (Sharp) → Crop (Sharp) → Deskew and enhance → Pair → OCR → Store
@@ -105,7 +105,7 @@ Install hooks: `pre-commit install` (runs automatically via `bun install` prepar
 
 ## Known Limitations
 
-- Integration test suite for full scan flow landed in PR #20; E2E tests (tests/e2e/happy-path.spec.ts) exist but main test is currently `.skip` pending real scanner/browser harness
+- E2E tests (`tests/e2e/`) run the real server and client against a fake eSCL scanner, with mDNS and OCR stubbed (`tests/e2e/server.ts`). They are not run in CI. The Chromium projects use the installed Google Chrome; `Mobile Safari` needs `bunx playwright install webkit`
 - Coverage is reported, but no threshold is enforced (see `bunfig.toml`)
 
 ## Docker

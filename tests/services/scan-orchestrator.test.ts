@@ -171,6 +171,38 @@ async function makeOrchestrator(opts?: {
   return { orchestrator, tmp, cleanup: () => rm(tmp, { recursive: true, force: true }) };
 }
 
+/**
+ * Start a scan whose eSCL call stays pending, and hand back the controls for
+ * settling it. `settled` holds the rejection, if any, once `promise` resolves.
+ */
+function hangScan(
+  orchestrator: InstanceType<typeof ScanOrchestrator>,
+  start: () => Promise<unknown>,
+) {
+  const controls = {
+    resolveScan: (_buf: Buffer): void => undefined,
+    rejectScan: (_error: Error): void => undefined,
+    rejection: undefined as Error | undefined,
+    promise: Promise.resolve() as Promise<unknown>,
+    scanId: '',
+  };
+  performScanImpl = () =>
+    new Promise<Buffer>((resolve, reject) => {
+      controls.resolveScan = resolve;
+      controls.rejectScan = reject;
+    });
+  controls.promise = start().catch((error: Error) => {
+    controls.rejection = error;
+  });
+  const state = orchestrator.getState();
+  controls.scanId =
+    'backScanId' in state ? state.backScanId : 'scanId' in state ? state.scanId : '';
+  return controls;
+}
+
+/** Let pending microtasks and short timers run. */
+const tick = () => new Promise((r) => setTimeout(r, 5));
+
 beforeEach(() => {
   discoverScannersImpl = async () => [mockScanner];
   performScanImpl = async (_scanner, _options, _timeoutMs, _progressCallback) => realImageBuffer;
@@ -462,6 +494,78 @@ describe('ScanOrchestrator', () => {
     });
   });
 
+  describe('startBackScan failures keep the fronts', () => {
+    test('a failed back scan reports the error with the fronts, and backs can be retried', async () => {
+      const { orchestrator, cleanup } = await makeOrchestrator();
+      const front = await orchestrator.startFrontScan();
+
+      performScanImpl = async () => {
+        throw new ScannerError('Paper jam');
+      };
+      await expect(orchestrator.startBackScan()).rejects.toThrow('Paper jam');
+      expect(orchestrator.getState()).toEqual({
+        status: 'error',
+        message: 'Paper jam',
+        recoverable: true,
+        batch: { frontScanId: front.scanId, photosDetected: 2, failed: 'backs' },
+      });
+      await expect(orchestrator.startFrontScan()).rejects.toThrow(/Cannot start front scan/);
+
+      performScanImpl = async () => realImageBuffer;
+      await orchestrator.startBackScan();
+      expect((await orchestrator.completeBatch()).totalPhotos).toBe(4);
+      await cleanup();
+    });
+
+    test('backs can be skipped after a failed back scan', async () => {
+      const { orchestrator, tmp, cleanup } = await makeOrchestrator();
+      await orchestrator.startFrontScan();
+      performScanImpl = async () => {
+        throw new ScannerError('Paper jam');
+      };
+      await expect(orchestrator.startBackScan()).rejects.toThrow('Paper jam');
+
+      expect(await orchestrator.skipBacks()).toBe(true);
+      expect(orchestrator.getState().status).toBe('complete');
+      expect((await listProcessed(tmp)).filter((f) => f.endsWith('_front.jpg'))).toHaveLength(2);
+      await cleanup();
+    });
+
+    test('a failed front scan holds no batch and the next front scan needs no reset', async () => {
+      const { orchestrator, cleanup } = await makeOrchestrator();
+      performScanImpl = async () => {
+        throw new ScannerError('Paper jam');
+      };
+      await expect(orchestrator.startFrontScan()).rejects.toThrow('Paper jam');
+      expect(orchestrator.getState()).not.toHaveProperty('batch');
+
+      performScanImpl = async () => realImageBuffer;
+      await orchestrator.startFrontScan();
+      expect(orchestrator.getState().status).toBe('ready_for_backs');
+      await cleanup();
+    });
+  });
+
+  describe('startBackScan with autoSave', () => {
+    test('goes from processing_backs to saving to complete', async () => {
+      const { orchestrator, tmp, cleanup } = await makeOrchestrator();
+      await orchestrator.startFrontScan();
+      const events = attachListeners(orchestrator);
+
+      await orchestrator.startBackScan(undefined, { autoSave: true });
+
+      expect(events.stateChanged.map((s) => s.status)).toEqual([
+        'scanning_backs',
+        'processing_backs',
+        'saving',
+        'complete',
+      ]);
+      expect(events.batchComplete[0]?.totalPhotos).toBe(4);
+      expect((await listProcessed(tmp)).filter((f) => f.endsWith('_back.jpg'))).toHaveLength(2);
+      await cleanup();
+    });
+  });
+
   describe('completeBatch', () => {
     test('rejects when no front scan has been performed', () => {
       const orchestrator = new ScanOrchestrator();
@@ -504,7 +608,7 @@ describe('ScanOrchestrator', () => {
       await cleanup();
     });
 
-    test('transitions to saving then resets to idle after completion', async () => {
+    test('transitions to saving then stays complete until the next batch', async () => {
       const { orchestrator, cleanup } = await makeOrchestrator();
       await orchestrator.startFrontScan();
 
@@ -512,10 +616,85 @@ describe('ScanOrchestrator', () => {
       await orchestrator.completeBatch();
 
       const statuses = events.stateChanged.map((s) => s.status);
-      expect(statuses).toContain('saving');
-      expect(statuses).toContain('complete');
-      // Reset is called at the end of completeBatch, so final state is idle
-      expect(orchestrator.getState().status).toBe('idle');
+      expect(statuses).toEqual(['saving', 'complete']);
+      expect(orchestrator.getState().status).toBe('complete');
+      expect(orchestrator.getFrontScanResult()).toBeNull();
+
+      // No reset call needed: the REST flow goes straight to the next front scan.
+      await orchestrator.startFrontScan();
+      expect(orchestrator.getState().status).toBe('ready_for_backs');
+      await cleanup();
+    });
+
+    test('a second call while saving is rejected and does not disturb the first', async () => {
+      const { orchestrator, tmp, cleanup } = await makeOrchestrator();
+      await orchestrator.startFrontScan();
+      const events = attachListeners(orchestrator);
+
+      const first = orchestrator.completeBatch();
+      await expect(orchestrator.completeBatch()).rejects.toThrow(/Cannot complete batch/);
+      expect((await first).pairsSaved).toBe(2);
+
+      expect(events.stateChanged.map((s) => s.status)).toEqual(['saving', 'complete']);
+      expect(events.errors).toHaveLength(0);
+      expect((await listProcessed(tmp)).filter((f) => f.endsWith('_front.jpg'))).toHaveLength(2);
+      await cleanup();
+    });
+
+    test('is rejected while a back scan is in flight', async () => {
+      const { orchestrator, cleanup } = await makeOrchestrator();
+      await orchestrator.startFrontScan();
+      const back = hangScan(orchestrator, () => orchestrator.startBackScan());
+
+      await expect(orchestrator.completeBatch()).rejects.toThrow(/Cannot complete batch/);
+
+      back.resolveScan(realImageBuffer);
+      await back.promise;
+      expect(orchestrator.getState().status).toBe('ready_for_backs');
+      await cleanup();
+    });
+
+    test('a save that fails midway keeps the batch, and a retry saves only what is missing', async () => {
+      const db = createDb(':memory:');
+      const { orchestrator, tmp, cleanup } = await makeOrchestrator({ deps: { db } });
+      const front = await orchestrator.startFrontScan();
+      await orchestrator.startBackScan();
+
+      // Fail the second pair once.
+      const internals = orchestrator as unknown as {
+        savePair: (...args: unknown[]) => Promise<unknown>;
+      };
+      const savePair = internals.savePair.bind(orchestrator);
+      let calls = 0;
+      internals.savePair = async (...args) => {
+        calls += 1;
+        if (calls === 2) throw new StorageError('Disk full');
+        return savePair(...args);
+      };
+
+      await expect(orchestrator.completeBatch()).rejects.toThrow('Disk full');
+      expect(orchestrator.getState()).toEqual({
+        status: 'error',
+        message: 'Disk full',
+        recoverable: false,
+        batch: { frontScanId: front.scanId, photosDetected: 2, failed: 'save' },
+      });
+      expect(orchestrator.getFrontScanResult()).toBe(front);
+
+      const result = await orchestrator.completeBatch();
+      expect(result.pairsSaved).toBe(2);
+      const files = await listProcessed(tmp);
+      expect(files.filter((f) => f.endsWith('_front.jpg'))).toHaveLength(2);
+      expect(files.filter((f) => f.endsWith('_back.jpg'))).toHaveLength(2);
+      expect(db.select().from(batches).all()).toHaveLength(1);
+      expect(db.select().from(photos).all()).toHaveLength(2);
+      const sidecar = JSON.parse(
+        await readFile(
+          join(tmp, 'processed', files.find((f) => f.endsWith('.json')) ?? ''),
+          'utf8',
+        ),
+      );
+      expect(JSON.stringify(sidecar)).toContain(result.batchId);
       await cleanup();
     });
 
@@ -709,7 +888,7 @@ describe('ScanOrchestrator', () => {
       expect(files.filter((f) => f.includes('_front.jpg'))).toHaveLength(2);
       expect(events.batchComplete).toHaveLength(1);
       expect(events.errors).toHaveLength(0);
-      expect(orchestrator.getState().status).toBe('idle');
+      expect(orchestrator.getState().status).toBe('complete');
       await cleanup();
     });
 
@@ -1253,6 +1432,36 @@ describe('ScanOrchestrator', () => {
       expect(events.stateChanged.at(-1)?.status).toBe('idle');
       await cleanup();
     });
+
+    test('abandons an in-flight scan', async () => {
+      const { orchestrator, cleanup } = await makeOrchestrator();
+      mockJobUrl = 'http://mock-scanner/eSCL/ScanJobs/job-1';
+      const scan = hangScan(orchestrator, () => orchestrator.startFrontScan());
+      await tick();
+
+      orchestrator.reset();
+      expect(cancelScanJobImpl).toHaveBeenCalledWith(mockJobUrl);
+      const events = attachListeners(orchestrator);
+      scan.resolveScan(realImageBuffer);
+      await scan.promise;
+
+      expect(orchestrator.getState()).toEqual({ status: 'idle' });
+      expect(orchestrator.getFrontScanResult()).toBeNull();
+      expect(events.stateChanged).toHaveLength(0);
+      expect(events.errors).toHaveLength(0);
+      await cleanup();
+    });
+
+    test('is refused while a batch is being saved', async () => {
+      const { orchestrator, cleanup } = await makeOrchestrator();
+      await orchestrator.startFrontScan();
+      const saving = orchestrator.completeBatch();
+
+      expect(() => orchestrator.reset()).toThrow(/Cannot reset/);
+      expect((await saving).pairsSaved).toBe(2);
+      expect(orchestrator.getState().status).toBe('complete');
+      await cleanup();
+    });
   });
 
   describe('Progress weighting', () => {
@@ -1441,7 +1650,6 @@ describe('ScanOrchestrator', () => {
       const scanId =
         'backScanId' in state ? state.backScanId : 'scanId' in state ? state.scanId : '';
       expect(await orchestrator.cancelScan(scanId)).toBe(true);
-      expect(orchestrator.getState().status).toBe('idle');
 
       return { scanId, scanPromise, resolveScan, rejectScan, getRejection: () => rejection };
     }
@@ -1493,31 +1701,41 @@ describe('ScanOrchestrator', () => {
       await cleanup();
     });
 
-    test('a cancelled back scan stays idle when the scanner still returns a document', async () => {
+    test('a cancelled back scan keeps the fronts when the scanner still returns a document', async () => {
       const { orchestrator, cleanup } = await makeOrchestrator();
-      await orchestrator.startFrontScan();
+      const front = await orchestrator.startFrontScan();
       const events = attachListeners(orchestrator);
       const pending = await cancelPendingScan(orchestrator, () => orchestrator.startBackScan());
 
       pending.resolveScan(realImageBuffer);
       await pending.scanPromise;
 
-      expect(orchestrator.getState()).toEqual({ status: 'idle' });
+      expect(orchestrator.getState()).toEqual({
+        status: 'ready_for_backs',
+        frontScanId: front.scanId,
+        photosDetected: 2,
+      });
+      expect(orchestrator.getFrontScanResult()).toBe(front);
       expect(events.complete).toHaveLength(0);
       expect(events.errors.map((e) => e.error.message)).toEqual(['Scan cancelled by user']);
       await cleanup();
     });
 
-    test('a cancelled back scan stays idle when the scanner call later rejects', async () => {
+    test('a cancelled back scan keeps the fronts when the scanner call later rejects', async () => {
       const { orchestrator, cleanup } = await makeOrchestrator();
-      await orchestrator.startFrontScan();
+      const front = await orchestrator.startFrontScan();
       const events = attachListeners(orchestrator);
       const pending = await cancelPendingScan(orchestrator, () => orchestrator.startBackScan());
 
       pending.rejectScan(new ScannerError('Scan timed out waiting for scanner'));
       await pending.scanPromise;
 
-      expect(orchestrator.getState()).toEqual({ status: 'idle' });
+      expect(orchestrator.getState()).toEqual({
+        status: 'ready_for_backs',
+        frontScanId: front.scanId,
+        photosDetected: 2,
+      });
+      expect(orchestrator.getFrontScanResult()).toBe(front);
       expect(events.errors.map((e) => e.error.message)).toEqual(['Scan cancelled by user']);
       await cleanup();
     });
@@ -1599,7 +1817,152 @@ describe('ScanOrchestrator', () => {
     });
   });
 
+  describe('cancelling outside the eSCL job', () => {
+    test('a cancel during discovery stops the scan before a job is created', async () => {
+      const { orchestrator, cleanup } = await makeOrchestrator();
+      let found: (s: DiscoveredScannerLike[]) => void = () => undefined;
+      discoverScannersImpl = () =>
+        new Promise((resolve) => {
+          found = resolve;
+        });
+      const events = attachListeners(orchestrator);
+      const scan = hangScan(orchestrator, () => orchestrator.startFrontScan());
+      const performScan = mock(async () => realImageBuffer);
+      performScanImpl = performScan;
+
+      expect(await orchestrator.cancelScan(scan.scanId)).toBe(true);
+      expect(orchestrator.getState()).toEqual({ status: 'idle' });
+
+      found([mockScanner]);
+      await scan.promise;
+      expect(performScan).not.toHaveBeenCalled();
+      expect(scan.rejection?.message).toBe('Scan cancelled by user');
+      expect(events.errors).toHaveLength(1);
+      expect(orchestrator.getState()).toEqual({ status: 'idle' });
+      await cleanup();
+    });
+
+    test('a job created after the cancel is deleted on the scanner', async () => {
+      let createJob: () => void = () => undefined;
+      const { orchestrator, cleanup } = await makeOrchestrator({
+        deps: {
+          performScan: (_scanner, _options, _timeout, onProgress, onJobCreated) =>
+            new Promise((resolve) => {
+              createJob = () => {
+                onJobCreated?.('http://mock-scanner/eSCL/ScanJobs/late');
+                onProgress?.('scanning', 100);
+                resolve(realImageBuffer);
+              };
+            }),
+        },
+      });
+      const scan = hangScan(orchestrator, () => orchestrator.startFrontScan());
+      await tick();
+      await orchestrator.cancelScan(scan.scanId);
+      const events = attachListeners(orchestrator);
+
+      createJob();
+      await scan.promise;
+      expect(cancelScanJobImpl).toHaveBeenCalledWith('http://mock-scanner/eSCL/ScanJobs/late');
+      expect(events.progress).toHaveLength(0);
+      expect(orchestrator.getState()).toEqual({ status: 'idle' });
+      await cleanup();
+    });
+
+    for (const action of ['cancel', 'skip'] as const) {
+      test(`${action} during processing_backs discards the late back result`, async () => {
+        const { orchestrator, tmp, cleanup } = await makeOrchestrator();
+        await orchestrator.startFrontScan();
+        const detected = await detectPhotosImpl(realImageBuffer, 300);
+        let finishDetection: () => void = () => undefined;
+        detectPhotosImpl = () =>
+          new Promise((resolve) => {
+            finishDetection = () => resolve(detected);
+          });
+        let rejection: Error | undefined;
+        const back = orchestrator.startBackScan(undefined, { autoSave: true }).catch((e: Error) => {
+          rejection = e;
+        });
+        while (orchestrator.getState().status !== 'processing_backs') await tick();
+        const state = orchestrator.getState();
+        const scanId = state.status === 'processing_backs' ? state.backScanId : '';
+
+        if (action === 'cancel') {
+          expect(await orchestrator.cancelScan(scanId)).toBe(true);
+          expect(orchestrator.getState().status).toBe('ready_for_backs');
+        } else {
+          expect(await orchestrator.skipBacks()).toBe(true);
+          expect(orchestrator.getState().status).toBe('complete');
+        }
+
+        const events = attachListeners(orchestrator);
+        finishDetection();
+        await back;
+        expect(rejection?.message).toBe('Scan cancelled by user');
+        expect(events.stateChanged).toHaveLength(0);
+        expect(events.progress).toHaveLength(0);
+        expect(events.complete).toHaveLength(0);
+        expect(events.errors).toHaveLength(0);
+
+        if (action === 'cancel') await orchestrator.completeBatch();
+        const files = await listProcessed(tmp);
+        expect(files.filter((f) => f.endsWith('_front.jpg'))).toHaveLength(2);
+        expect(files.filter((f) => f.endsWith('_back.jpg'))).toHaveLength(0);
+        await cleanup();
+      });
+    }
+
+    test('a DELETE that never returns does not hold up the cancel', async () => {
+      const { orchestrator, cleanup } = await makeOrchestrator();
+      mockJobUrl = 'http://mock-scanner/eSCL/ScanJobs/job-1';
+      const scan = hangScan(orchestrator, () => orchestrator.startFrontScan());
+      await tick();
+      cancelScanJobImpl.mockImplementationOnce(() => new Promise(() => undefined));
+
+      void orchestrator.cancelScan(scan.scanId);
+      await tick();
+      expect(orchestrator.getState()).toEqual({ status: 'idle' });
+      scan.resolveScan(realImageBuffer);
+      await scan.promise;
+      await cleanup();
+    });
+  });
+
   describe('skipBacks', () => {
+    for (const settle of ['document', 'rejection'] as const) {
+      test(`a late ${settle} of the skipped back scan changes nothing`, async () => {
+        const { orchestrator, tmp, cleanup } = await makeOrchestrator();
+        await orchestrator.startFrontScan();
+        mockJobUrl = 'http://mock-scanner/eSCL/ScanJobs/back-1';
+        const back = hangScan(orchestrator, () => orchestrator.startBackScan());
+        await tick();
+
+        expect(await orchestrator.skipBacks()).toBe(true);
+        expect(orchestrator.getState()).toMatchObject({ status: 'complete', photosSaved: 2 });
+        const events = attachListeners(orchestrator);
+
+        if (settle === 'document') back.resolveScan(realImageBuffer);
+        else back.rejectScan(new ScannerError('Scan job not found (404)'));
+        await back.promise;
+
+        expect(back.rejection?.message).toBe('Scan cancelled by user');
+        expect(events.stateChanged).toHaveLength(0);
+        expect(events.complete).toHaveLength(0);
+        expect(events.errors).toHaveLength(0);
+        expect((await listProcessed(tmp)).filter((f) => f.includes('_back'))).toHaveLength(0);
+        await cleanup();
+      });
+    }
+
+    test('a second skip while the first is saving is refused', async () => {
+      const { orchestrator, cleanup } = await makeOrchestrator();
+      await orchestrator.startFrontScan();
+      const first = orchestrator.skipBacks();
+      expect(await orchestrator.skipBacks()).toBe(false);
+      expect(await first).toBe(true);
+      await cleanup();
+    });
+
     test('returns false when state is not ready_for_backs or scanning_backs', async () => {
       const { orchestrator, cleanup } = await makeOrchestrator();
       expect(await orchestrator.skipBacks()).toBe(false);

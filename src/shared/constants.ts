@@ -50,6 +50,9 @@ export const FILE_NAMING = {
   SEQUENCE_PADDING: 3,
 } as const;
 
+/** Message of the scan:error event that reports a user's cancel, not a failure */
+export const SCAN_CANCELLED_MESSAGE = 'Scan cancelled by user';
+
 // Server configuration
 export const SERVER = {
   /** Default API port */

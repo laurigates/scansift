@@ -52,7 +52,7 @@
   - ✅ Integration test suite (PR #20 / commit 1c49afe)
     - Full-scan-flow integration tests: `tests/integration/full-scan-flow.test.ts` (288 LoC)
     - Fake eSCL server fixture: `tests/integration/fake-escl-server.ts` (293 LoC)
-  - ⏹️ E2E with scanner (scaffolded in `tests/e2e/happy-path.spec.ts`, main test at line 42 is `.skip()` — requires discoverable scanner or stub)
+  - ✅ Browser E2E against the fake eSCL scanner: `tests/e2e/happy-path.spec.ts`
   - ⏹️ Final polish
 
 ### Pending
@@ -104,7 +104,7 @@ photoscan/
 6. ✅ Phase 3: Photo preview & integration testing
    - ✅ Full-scan-flow integration test suite (PR #20)
 7. Phase 4: E2E testing with scanner & final polish
-   - Unlock `tests/e2e/happy-path.spec.ts` main test (requires scanner stub)
+   - ✅ Browser E2E against the fake eSCL scanner
    - Final quality pass
 
 ## Scanner Commands
