@@ -333,7 +333,9 @@ Off by default. The constructor option `archivalPng: true` (set by the server
 from the environment variable `ARCHIVE_PNG=true`) writes a lossless PNG beside
 each JPEG under the same base name, e.g. `1987-06-14_001_front.png`. The PNG
 is encoded from the enhanced image before JPEG compression; the scan itself is
-still fetched from the scanner as JPEG. The PNG carries no EXIF date.
+still fetched from the scanner as JPEG. The PNG carries the
+same EXIF date as the JPEG (in an `eXIf` chunk) and is listed in the sidecar as
+`frontArchival` / `backArchival`.
 
 ### Enhancement Preset
 

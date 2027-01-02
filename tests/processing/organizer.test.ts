@@ -220,6 +220,8 @@ describe('buildSidecar', () => {
       photoDatePrecision: 'day',
       front: '1987-06-14_001_front.jpg',
       back: '1987-06-14_001_back.jpg',
+      frontArchival: null,
+      backArchival: null,
       ocr: {
         front: { extractedText: null, extractedDate: null, confidence: 0.3, words: [] },
         back: {
@@ -263,6 +265,20 @@ describe('buildSidecar', () => {
     expect(sidecar.ocr.back?.extractedText).toBe('Grandma and Bob');
     expect(sidecar.ocr.back?.words).toEqual([]);
     expect(sidecar.ocr.front).toBeNull();
+  });
+
+  test('lists the archival PNG of each side that has one', () => {
+    const pair = pairOf(undefined, { confidence: 0.1 });
+    pair.front.archivalImage = Buffer.from('png');
+    const paths = buildOutputPaths('/out', undefined, 1);
+
+    const frontOnly = buildSidecar(pair, paths, 'batch-1', scanTimestamp);
+    expect(frontOnly.frontArchival).toBe('unknown_001_front.png');
+    expect(frontOnly.backArchival).toBeNull();
+
+    if (pair.back) pair.back.archivalImage = Buffer.from('png');
+    const both = buildSidecar(pair, paths, 'batch-1', scanTimestamp);
+    expect(both.backArchival).toBe('unknown_001_back.png');
   });
 
   test('has null back entries for a front-only pair', () => {
@@ -333,6 +349,20 @@ describe('writeExifDate', () => {
     expect(twice.includes('1990:03:03')).toBe(false);
     const exif = (await sharp(twice).metadata()).exif;
     expect(exif?.toString('latin1')).toContain('1987:06:14 12:00:00');
+  });
+
+  test('writes the date to a PNG without changing its pixels or image data', async () => {
+    const original = await sharp(await makeDetailedJpeg())
+      .png()
+      .toBuffer();
+    const tagged = await writeExifDate(original, june14);
+
+    const metadata = await sharp(tagged).metadata();
+    expect(metadata.format).toBe('png');
+    expect(metadata.exif?.toString('latin1').split('1987:06:14 12:00:00').length).toBe(3);
+    expect((await rawPixels(tagged)).equals(await rawPixels(original))).toBe(true);
+    // Everything after the 8-byte signature and the IHDR chunk is the same bytes.
+    expect(tagged.subarray(-(original.length - 33)).equals(original.subarray(33))).toBe(true);
   });
 
   test('keeps an ICC profile', async () => {

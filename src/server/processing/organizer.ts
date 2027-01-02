@@ -11,6 +11,7 @@
 
 import { readdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
+import { crc32 } from 'node:zlib';
 import type { DatePrecision, GridPosition, PhotoMetadata, PhotoPair } from '@/shared/types';
 
 /** Directory under the output root that holds the organized photos. */
@@ -63,6 +64,10 @@ export interface Sidecar {
   front: string;
   /** File name of the back image, or null for a front-only pair. */
   back: string | null;
+  /** File name of the front's archival PNG, or null when there is none. */
+  frontArchival: string | null;
+  /** File name of the back's archival PNG, or null when there is none. */
+  backArchival: string | null;
   ocr: { front: SidecarOcr | null; back: SidecarOcr | null };
 }
 
@@ -214,6 +219,8 @@ export const buildSidecar = (
     photoDatePrecision: photoDate ? precision : null,
     front: basename(paths.frontPath),
     back: pair.back ? basename(paths.backPath) : null,
+    frontArchival: pair.front.archivalImage ? basename(paths.frontArchivalPath) : null,
+    backArchival: pair.back?.archivalImage ? basename(paths.backArchivalPath) : null,
     ocr: {
       front: toSidecarOcr(pair.front.metadata),
       back: toSidecarOcr(pair.back?.metadata),
@@ -301,10 +308,34 @@ const insertJpegExif = (jpeg: Buffer, tiff: Buffer): Buffer => {
   ]);
 };
 
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+/** End of the IHDR chunk, which is always first and always 25 bytes long. */
+const PNG_IHDR_END = PNG_SIGNATURE.length + 25;
+
 /**
- * Write `date` to the EXIF DateTimeOriginal and DateTime tags of a JPEG.
+ * Insert an eXIf chunk into a PNG, right after the IHDR chunk. The archival
+ * PNGs come from enhancePhoto, which writes no eXIf chunk of its own.
+ */
+const insertPngExif = (png: Buffer, tiff: Buffer): Buffer => {
+  const typeAndData = Buffer.concat([Buffer.from('eXIf', 'latin1'), tiff]);
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(tiff.length);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(typeAndData));
+  return Buffer.concat([
+    png.subarray(0, PNG_IHDR_END),
+    length,
+    typeAndData,
+    crc,
+    png.subarray(PNG_IHDR_END),
+  ]);
+};
+
+/**
+ * Write `date` to the EXIF DateTimeOriginal and DateTime tags of a JPEG or PNG.
  *
- * The EXIF segment is inserted into the existing bytes. The image data is
+ * The EXIF data is inserted into the existing bytes. The image data is
  * copied as is, so dated and undated photos both keep the single JPEG encode
  * of enhancePhoto.
  *
@@ -312,11 +343,14 @@ const insertJpegExif = (jpeg: Buffer, tiff: Buffer): Buffer => {
  * is written as the 1st of the month and a year-only date as January 1st, at
  * 12:00:00. The sidecar's photoDatePrecision tells such a date from a real one.
  *
- * @throws if the buffer is not a JPEG
+ * @throws if the buffer is neither a JPEG nor a PNG
  */
 export const writeExifDate = async (image: Buffer, date: Date): Promise<Buffer> => {
+  if (image.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
+    return insertPngExif(image, buildExifTiff(date));
+  }
   if (image[0] !== 0xff || image[1] !== 0xd8) {
-    throw new Error('Cannot write EXIF date: not a JPEG image');
+    throw new Error('Cannot write EXIF date: not a JPEG or PNG image');
   }
   return insertJpegExif(image, buildExifTiff(date));
 };

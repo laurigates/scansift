@@ -998,6 +998,36 @@ describe('ScanOrchestrator', () => {
       await cleanup();
     });
 
+    test('dates the PNG in EXIF and lists it in the sidecar', async () => {
+      const png = await sharp(jpegA).png().toBuffer();
+      enhancePhotoImpl = async () => ({ buffer: jpegA, archivalBuffer: png });
+      const extractMetadata: OrchestratorDependencies['extractMetadata'] = async () => ({
+        extractedDate: new Date(1987, 5, 14, 12),
+        extractedDatePrecision: 'day',
+        confidence: 0.9,
+        words: [],
+      });
+      const { orchestrator, tmp, cleanup } = await makeOrchestrator({
+        archivalPng: true,
+        deps: { extractMetadata },
+      });
+
+      await orchestrator.startFrontScan();
+      await orchestrator.startBackScan();
+      await orchestrator.completeBatch();
+
+      const dir = join(tmp, 'processed', '1987', '06');
+      const sidecar = JSON.parse(await readFile(join(dir, '1987-06-14_001.json'), 'utf8'));
+      expect(sidecar.frontArchival).toBe('1987-06-14_001_front.png');
+      expect(sidecar.backArchival).toBe('1987-06-14_001_back.png');
+      for (const name of [sidecar.frontArchival, sidecar.backArchival]) {
+        const metadata = await sharp(join(dir, name)).metadata();
+        expect(metadata.format).toBe('png');
+        expect(metadata.exif?.toString('latin1')).toContain('1987:06:14 12:00:00');
+      }
+      await cleanup();
+    });
+
     test('writes no back PNG for a front-only pair', async () => {
       enhanceWithArchival();
       const { orchestrator, tmp, cleanup } = await makeOrchestrator({ archivalPng: true });

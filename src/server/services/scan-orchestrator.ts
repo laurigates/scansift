@@ -891,7 +891,7 @@ export class ScanOrchestrator extends EventEmitter {
    * the date that are not known, or processed/unknown/ when no date was
    * extracted. The extracted date is written to EXIF.
    * A side that carries an archival PNG gets it written under the same base
-   * name with a .png extension; the PNG gets no EXIF date.
+   * name with a .png extension and the same EXIF date.
    */
   private async savePair(
     pair: PhotoPair,
@@ -912,7 +912,7 @@ export class ScanOrchestrator extends EventEmitter {
       // Save front
       await writeFile(paths.frontPath, await withDate(pair.front.image));
       if (pair.front.archivalImage) {
-        await writeFile(paths.frontArchivalPath, pair.front.archivalImage);
+        await writeFile(paths.frontArchivalPath, await withDate(pair.front.archivalImage));
       }
 
       // Save back if available
@@ -921,7 +921,7 @@ export class ScanOrchestrator extends EventEmitter {
         await writeFile(paths.backPath, await withDate(pair.back.image));
         saved.backPath = paths.backPath;
         if (pair.back.archivalImage) {
-          await writeFile(paths.backArchivalPath, pair.back.archivalImage);
+          await writeFile(paths.backArchivalPath, await withDate(pair.back.archivalImage));
         }
       }
 

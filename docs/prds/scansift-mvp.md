@@ -250,8 +250,8 @@ requirements still need implementation work.
   only.** With `ARCHIVE_PNG=true` each photo also gets a `.png` under the same
   base name, encoded from the enhanced image before JPEG compression. The
   scanner source is still fetched as JPEG, so the PNG does not undo the
-  scanner's compression. The PNG carries no EXIF date and is not listed in the
-  sidecar. JPEG quality is `95` (mozjpeg), not the `92` originally specified —
+  scanner's compression. The PNG carries the same EXIF date as the JPEG and is
+  listed in the sidecar (`frontArchival`, `backArchival`), not in the database. JPEG quality is `95` (mozjpeg), not the `92` originally specified —
   this PRD has been updated to match reality.
 - **`scan:cancel` has no client caller.** The server handler cancels the eSCL
   job and returns the orchestrator to `idle`, but the client has no cancel
