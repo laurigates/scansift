@@ -59,6 +59,13 @@ export interface DetectedPhoto {
     width: number;
     height: number;
   };
+  /** The region the detector reported, when `bounds` was clamped to the scan */
+  originalBounds?: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
   confidence: number;
   /** Lossless PNG of the enhanced image; present only when archival is on. */
   archivalImage?: Buffer;

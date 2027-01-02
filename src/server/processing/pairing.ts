@@ -125,8 +125,9 @@ function matchByCentre(
  *   its exact grid position (top-left front pairs with top-left back). This is
  *   the only rule when either scan's dimensions are missing
  * - Missing backs: Create pairs with back=undefined if no matching back found
- * - Extra backs: Ignored with warning if no matching front exists
- * - Position validation: Checks for duplicates and logs warnings
+ * - Shared grid cells: every front gets its own pair, also when several fronts
+ *   carry the same grid position
+ * - Extra backs: Ignored with a warning when no front is left for them
  *
  * @param fronts - Array of front photos (must not be empty)
  * @param backs - Array of back photos (can be empty)
@@ -168,42 +169,14 @@ export function pairPhotos(
   const warnings: string[] = [];
   const pairs: PhotoPair[] = [];
 
-  // Create position maps for efficient lookup
-  const frontsByPosition = new Map<GridPosition, CroppedPhoto[]>();
-  const backsByPosition = new Map<GridPosition, CroppedPhoto[]>();
-
-  // Group fronts by position
-  for (const front of fronts) {
-    const existing = frontsByPosition.get(front.position) || [];
-    existing.push(front);
-    frontsByPosition.set(front.position, existing);
-  }
-
-  // Group backs by position
-  for (const back of backs) {
-    const existing = backsByPosition.get(back.position) || [];
-    existing.push(back);
-    backsByPosition.set(back.position, existing);
-  }
-
-  // Check for duplicate positions in fronts
-  for (const [position, frontsAtPosition] of frontsByPosition.entries()) {
-    if (frontsAtPosition.length > 1) {
-      warnings.push(
-        `Duplicate front photos found at position ${position} (${frontsAtPosition.length} photos). Using first occurrence.`,
-      );
-    }
-  }
-
-  // Check for duplicate positions in backs. With centre matching, two backs
-  // in one grid cell can both pair, so any left over are reported as extras.
-  for (const [position, backsAtPosition] of backsByPosition.entries()) {
-    if (!byCentre && backsAtPosition.length > 1) {
-      warnings.push(
-        `Duplicate back photos found at position ${position} (${backsAtPosition.length} photos). Using first occurrence.`,
-      );
-    }
-  }
+  // One pair per front, ordered by grid cell, then top to bottom and left to
+  // right within a cell. The sort is stable, so equal bounds keep input order.
+  const orderedFronts = [...fronts].sort(
+    (a, b) =>
+      POSITION_ORDER.indexOf(a.position) - POSITION_ORDER.indexOf(b.position) ||
+      a.bounds.y - b.bounds.y ||
+      a.bounds.x - b.bounds.x,
+  );
 
   // Log count differences
   if (fronts.length !== backs.length) {
@@ -212,37 +185,15 @@ export function pairPhotos(
 
   // Match by centre first; backs are tracked by index into `backs`
   const centreMatches = byCentre
-    ? matchByCentre(
-        POSITION_ORDER.flatMap((position) => frontsByPosition.get(position)?.slice(0, 1) ?? []),
-        backs,
-        frontDimensions,
-        backDimensions,
-        tolerance,
-      )
+    ? matchByCentre(orderedFronts, backs, frontDimensions, backDimensions, tolerance)
     : new Map<CroppedPhoto, number>();
   const usedBacks = new Set(centreMatches.values());
 
-  // Create pairs in canonical order
-  const positionsWithFronts = new Set(frontsByPosition.keys());
+  for (const front of orderedFronts) {
+    const { position } = front;
 
-  for (const position of POSITION_ORDER) {
-    if (!positionsWithFronts.has(position)) {
-      continue; // No front at this position, skip
-    }
-
-    const frontsAtPosition = frontsByPosition.get(position);
-    if (!frontsAtPosition) {
-      continue;
-    }
-
-    // Use first front if duplicates exist (guaranteed to exist based on loop logic)
-    const front = frontsAtPosition[0];
-    if (!front) {
-      continue; // Should never happen, but satisfies TypeScript
-    }
-
-    // Use the centre match, else the first unused back at this grid position
-    // (the first one if duplicates exist), or undefined if no back
+    // Use the centre match, else the first unused back at this grid position,
+    // or undefined if no back is left
     let backIndex = centreMatches.get(front);
     if (backIndex === undefined) {
       const gridIndex = backs.findIndex(
@@ -265,21 +216,9 @@ export function pairPhotos(
     pairs.push(pair);
   }
 
-  // Check for extra backs without matching fronts
-  const extraBackPositions: GridPosition[] = [];
-  if (byCentre) {
-    for (const [index, back] of backs.entries()) {
-      if (!usedBacks.has(index) && !extraBackPositions.includes(back.position)) {
-        extraBackPositions.push(back.position);
-      }
-    }
-  } else {
-    for (const position of backsByPosition.keys()) {
-      if (!frontsByPosition.has(position)) {
-        extraBackPositions.push(position);
-      }
-    }
-  }
+  // Report every back that no front took
+  const extraBacks = backs.filter((_, index) => !usedBacks.has(index));
+  const extraBackPositions = [...new Set(extraBacks.map((back) => back.position))];
 
   if (extraBackPositions.length > 0) {
     warnings.push(
@@ -297,7 +236,7 @@ export function pairPhotos(
       totalPairs: pairs.length,
       matched,
       unmatched,
-      extraBacksIgnored: extraBackPositions.length,
+      extraBacksIgnored: extraBacks.length,
     },
     'Photo pairing statistics',
   );

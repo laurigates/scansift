@@ -227,8 +227,10 @@ import { detectPhotos } from '../detection/photo-detector';
 import { cropPhoto } from '../processing/cropper';
 ```
 
-- Extracts each detected region from the raw scan as JPEG (quality 92)
-- Clamps a region that overruns the scan to the scan's edge
+- Extracts each detected region from the raw scan as a lossless PNG
+- Clamps a region that overruns the scan to the scan's edge, and returns the
+  clamped bounds with the image. The detector's region is kept as
+  `originalBounds`
 - A region the cropper rejects (start outside the scan, or under 100px after
   clamping) fails the scan with `ProcessingError`
 
@@ -253,8 +255,8 @@ Position-based pairing algorithm:
 - Handles missing backs gracefully
 - Emits pairs in grid order (top-left, top-right, bottom-left, bottom-right),
   which is the order of the saved `photo-NNN-{position}` files
-- Keeps the first photo when two share a position, and logs a warning for
-  duplicates, a front/back count mismatch, and backs without a front
+- Makes one pair per front, also when two share a grid position
+- Logs a warning for a front/back count mismatch and for backs without a front
 
 ## Error Handling
 

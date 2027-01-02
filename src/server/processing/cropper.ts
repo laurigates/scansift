@@ -4,20 +4,15 @@
  *
  * @example
  * ```typescript
- * // Crop a single photo region
- * const croppedBuffer = await cropPhoto(scanBuffer, {
+ * const { image, bounds } = await cropPhoto(scanBuffer, {
  *   x: 100, y: 100, width: 800, height: 600
  * });
- *
- * // Crop all detected photos from a scan
- * const croppedPhotos = await cropAllPhotos(scanBuffer, detectedPhotos);
  * ```
  *
  * @module cropper
  */
 
-import sharp, { type Metadata, type Sharp } from 'sharp';
-import type { CroppedPhoto, DetectedPhoto } from '../../shared/types';
+import sharp, { type Sharp } from 'sharp';
 
 /**
  * Minimum photo dimension to prevent extracting noise or invalid regions.
@@ -26,9 +21,10 @@ import type { CroppedPhoto, DetectedPhoto } from '../../shared/types';
 export const MIN_PHOTO_SIZE = 100; // pixels
 
 /**
- * JPEG quality for cropped photos (high quality to preserve scanned photo detail).
+ * zlib level for the crop. The crop only lives in memory until it is enhanced,
+ * so speed matters more than size.
  */
-const JPEG_QUALITY = 92;
+const PNG_COMPRESSION_LEVEL = 1;
 
 /**
  * Bounds for image extraction.
@@ -41,10 +37,13 @@ interface Bounds {
 }
 
 /**
- * Options for cropping operations.
+ * Result of cropping one region.
  */
-interface CropOptions {
-  enhance?: boolean;
+export interface CropResult {
+  /** The cropped region as a lossless PNG */
+  image: Buffer;
+  /** The region that was extracted: the requested one clamped to the scan */
+  bounds: Bounds;
 }
 
 /**
@@ -112,10 +111,10 @@ function validateAndClampBounds(bounds: Bounds, imageWidth: number, imageHeight:
  *
  * @param imageBuffer - Source image buffer (JPEG, PNG, etc.)
  * @param bounds - Region to extract (x, y, width, height)
- * @returns Promise resolving to cropped image buffer as high-quality JPEG
+ * @returns The cropped image and the bounds it was taken from
  * @throws Error if buffer is invalid, bounds are invalid, or extraction fails
  */
-export async function cropPhoto(imageBuffer: Buffer, bounds: Bounds): Promise<Buffer> {
+export async function cropPhoto(imageBuffer: Buffer, bounds: Bounds): Promise<CropResult> {
   // Validate input buffer
   validateImageBuffer(imageBuffer);
 
@@ -141,93 +140,19 @@ export async function cropPhoto(imageBuffer: Buffer, bounds: Bounds): Promise<Bu
 
   // Extract region using Sharp's extract operation
   try {
-    const croppedBuffer = await sharpInstance
+    const image = await sharpInstance
       .extract({
         left: validBounds.x,
         top: validBounds.y,
         width: validBounds.width,
         height: validBounds.height,
       })
-      .jpeg({ quality: JPEG_QUALITY, mozjpeg: true })
+      .png({ compressionLevel: PNG_COMPRESSION_LEVEL })
       .toBuffer();
 
-    return croppedBuffer;
+    return { image, bounds: validBounds };
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : 'Unknown error';
     throw new Error(`Failed to extract photo region: ${errorMessage}`);
   }
-}
-
-/**
- * Extract all detected photos from a scanned image.
- *
- * Processes photos in parallel for performance. Photos with invalid bounds
- * or dimensions below MIN_PHOTO_SIZE are skipped.
- *
- * @param imageBuffer - Source image buffer containing all photos
- * @param photos - Array of detected photos with bounds
- * @param options - Optional cropping options (e.g., enhancement)
- * @returns Promise resolving to array of cropped photos with metadata
- * @throws Error if image buffer is invalid
- */
-export async function cropAllPhotos(
-  imageBuffer: Buffer,
-  photos: DetectedPhoto[],
-  options: CropOptions = {},
-): Promise<CroppedPhoto[]> {
-  // Validate input buffer
-  validateImageBuffer(imageBuffer);
-
-  // Handle empty photos array
-  if (photos.length === 0) {
-    return [];
-  }
-
-  // Get image dimensions for validation
-  let metadata: Metadata;
-  try {
-    metadata = await sharp(imageBuffer).metadata();
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-    throw new Error(`Failed to load image: ${errorMessage}`);
-  }
-
-  const imageWidth = metadata.width;
-  const imageHeight = metadata.height;
-
-  if (!imageWidth || !imageHeight) {
-    throw new Error('Failed to read image dimensions');
-  }
-
-  // Process all photos in parallel, filtering out invalid ones
-  const cropPromises = photos.map(async (photo) => {
-    try {
-      // Validate and clamp bounds
-      const validBounds = validateAndClampBounds(photo.bounds, imageWidth, imageHeight);
-
-      // Extract the photo region
-      const croppedBuffer = await cropPhoto(imageBuffer, validBounds);
-
-      // Return cropped photo with metadata
-      const croppedPhoto: CroppedPhoto = {
-        image: croppedBuffer,
-        position: photo.position,
-        bounds: validBounds,
-        originalBounds: { ...photo.bounds }, // Preserve original bounds
-        enhanced: options.enhance || false,
-      };
-
-      return croppedPhoto;
-    } catch (_error) {
-      // Skip photos with invalid bounds (e.g., too small, out of bounds)
-      // This is expected behavior for edge detection artifacts
-      return null;
-    }
-  });
-
-  // Wait for all crops to complete and filter out skipped photos
-  const results = await Promise.all(cropPromises);
-  const validPhotos = results.filter((photo): photo is CroppedPhoto => photo !== null);
-
-  return validPhotos;
 }

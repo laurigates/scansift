@@ -188,11 +188,10 @@ describe('pairPhotos', () => {
 
       const result = pairPhotos(fronts, backs);
 
-      // Should still create pairs but warn about duplicates
-      expect(result.warnings.length).toBeGreaterThan(0);
-      expect(result.warnings.some((w) => w.includes('duplicate') || w.includes('Duplicate'))).toBe(
-        true,
-      );
+      // Every front keeps its own pair; the one back goes to the first front
+      expect(result.pairs.map((p) => p.front)).toEqual(fronts);
+      expect(result.pairs.map((p) => p.back)).toEqual([backs[0], undefined, undefined]);
+      expect(result.warnings.some((w) => w.includes('Duplicate'))).toBe(false);
     });
 
     test('should handle duplicate positions in backs', () => {
@@ -398,6 +397,30 @@ describe('pairPhotos', () => {
       expect(result.pairs[1]?.front).toBe(frontRight);
       expect(result.pairs[1]?.back).toBe(backRight);
       expect(result.warnings).toHaveLength(0);
+    });
+
+    test('two fronts in one quadrant each pair with their own back', () => {
+      const upper = photoAt(250, 150, 'front-upper');
+      const lower = photoAt(250, 400, 'front-lower');
+      const backUpper = photoAt(260, 150, 'back-upper');
+      const backLower = photoAt(260, 400, 'back-lower');
+      expect(upper.position).toBe(lower.position);
+
+      const result = pairPhotos([lower, upper], [backLower, backUpper], dimensions);
+
+      expect(result.pairs.map((p) => p.front)).toEqual([upper, lower]);
+      expect(result.pairs.map((p) => p.back)).toEqual([backUpper, backLower]);
+      expect(result.warnings).toHaveLength(0);
+    });
+
+    test('without dimensions, an unused second back in a front cell is reported', () => {
+      const front = photoAt(250, 250, 'front');
+      const backs = [photoAt(250, 250, 'back-1'), photoAt(250, 400, 'back-2')];
+
+      const result = pairPhotos([front], backs);
+
+      expect(result.pairs[0]?.back).toBe(backs[0]);
+      expect(result.warnings.some((w) => w.includes('Extra') && w.includes('top-left'))).toBe(true);
     });
 
     test('a back within tolerance of two fronts goes to the nearer one', () => {
