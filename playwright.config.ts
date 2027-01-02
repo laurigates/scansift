@@ -1,38 +1,57 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
+
+// Not the app's own port: these tests must never drive a server that could
+// reach a real scanner.
+const port = Number(process.env.E2E_PORT ?? 3100);
+
+// Playwright loads this file again in each worker, which inherits these values.
+process.env.E2E_SCANNER_PORT ??= String(port + 1);
+process.env.E2E_OUTPUT_DIR ??= mkdtempSync(join(tmpdir(), 'scansift-e2e-'));
 
 export default defineConfig({
   testDir: './tests/e2e',
-  fullyParallel: true,
+  // The server holds one workflow state, so tests run one at a time.
+  fullyParallel: false,
+  workers: 1,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
-  workers: process.env.CI ? 1 : undefined,
-  reporter: 'html',
+  reporter: [['list'], ['html', { open: 'never' }]],
+  timeout: 60_000,
   use: {
-    baseURL: 'http://localhost:3000',
-    trace: 'on-first-retry',
+    baseURL: `http://127.0.0.1:${port}`,
+    trace: 'retain-on-failure',
   },
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      // The installed Google Chrome, so no browser download is needed.
+      use: { ...devices['Desktop Chrome'], channel: 'chrome' },
     },
     {
       name: 'Mobile Chrome',
-      use: { ...devices['Pixel 5'] },
+      use: { ...devices['Pixel 5'], channel: 'chrome' },
     },
     {
+      // Needs `bunx playwright install webkit`.
       name: 'Mobile Safari',
       use: { ...devices['iPhone 13'] },
     },
   ],
   webServer: {
-    // Build the client + run the production server. The `bun run dev` script
-    // uses --filter for a workspaces setup that isn't configured here, so we
-    // boot the built static + Fastify server directly which serves the same
-    // UI on port 3000.
-    command: 'bun run build && bun run start',
-    url: 'http://localhost:3000/api/health',
-    reuseExistingServer: !process.env.CI,
+    // A development build of the client: a production React prints no warnings.
+    // It replaces dist/client, so run `bun run build` again before `start`.
+    command: 'NODE_ENV=development bun run build:client && bun tests/e2e/server.ts',
+    url: `http://127.0.0.1:${port}/api/health`,
+    reuseExistingServer: false,
     timeout: 120_000,
+    env: {
+      PORT: String(port),
+      DB_PATH: ':memory:',
+      OUTPUT_DIR: process.env.E2E_OUTPUT_DIR,
+      E2E_SCANNER_PORT: process.env.E2E_SCANNER_PORT,
+    },
   },
 });

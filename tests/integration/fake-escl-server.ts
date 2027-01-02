@@ -163,10 +163,11 @@ const DEFAULT_CONFIG: FakeScannerConfig = {
 };
 
 /**
- * Start a fake eSCL server on a random port. Returns control handles.
+ * Start a fake eSCL server, on a random port by default. Returns control handles.
  */
 export const startFakeScanner = async (
   initial: Partial<FakeScannerConfig> = {},
+  listenPort = 0,
 ): Promise<FakeScanner> => {
   const config: FakeScannerConfig = { ...DEFAULT_CONFIG, ...initial };
   let stateCallCount = 0;
@@ -260,7 +261,7 @@ export const startFakeScanner = async (
   });
 
   await new Promise<void>((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve());
+    server.listen(listenPort, '127.0.0.1', () => resolve());
   });
 
   const port = (server.address() as AddressInfo).port;
