@@ -61,6 +61,14 @@ describe('db schema smoke test', () => {
     expect(pairRows[0]?.backPhotoId).toBeNull();
   });
 
+  test('rejects rows that reference a missing batch or photo', () => {
+    const db = createDb(':memory:');
+
+    expect(() =>
+      db.insert(pairs).values({ batchId: 'no-such-batch', frontPhotoId: 999 }).run(),
+    ).toThrow(/FOREIGN KEY/);
+  });
+
   test('createDb(:memory:) returns a working Drizzle instance with migrations applied', () => {
     const db = createDb(':memory:');
 
