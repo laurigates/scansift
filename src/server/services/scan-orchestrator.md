@@ -178,6 +178,8 @@ Start scanning front sides of photos.
 
 **Throws:**
 
+- `Error`: Called in a state that does not allow it, or while fronts from a failed
+  back scan or save are still held
 - `ScannerError`: No scanner found
 - `DetectionError`: No photos detected
 - `ProcessingError`: Enhancement failed

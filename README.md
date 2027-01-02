@@ -79,6 +79,9 @@ bun test --coverage      # With coverage
 bun run test:e2e         # Playwright E2E tests
 ```
 
+The E2E tests need Google Chrome installed, and `bunx playwright install webkit`
+for the `Mobile Safari` project.
+
 ### Building
 
 ```bash
