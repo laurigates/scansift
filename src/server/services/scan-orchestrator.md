@@ -304,12 +304,15 @@ try {
 
   if (state.status === 'error' && state.recoverable) {
     console.log('Recoverable error - you can retry');
-    orchestrator.reset();
   } else {
     console.log('Fatal error - cannot continue');
   }
 }
 ```
+
+After a failed front scan, call `startFrontScan()` again. A failed back scan or
+save keeps the scanned fronts (`state.batch` is set): retry with
+`startBackScan()` or `completeBatch()`. `reset()` discards the fronts.
 
 ## Output Structure
 

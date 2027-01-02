@@ -62,7 +62,7 @@ IDLE
   -> SCANNING_BACKS   (user taps Scan Backs)
   -> PROCESSING_BACKS
   -> SAVING           (automatic from the web client; POST /api/scan/complete over REST)
-  -> COMPLETE -> IDLE (user taps New Batch, or the next front scan starts)
+  -> COMPLETE         (New Batch returns to IDLE; the next front scan can also start here)
 
 Any stage -> ERROR -> retry or skip
 ```
@@ -166,7 +166,7 @@ missing. A reset drops the fronts, and is refused while SAVING.
 | POST | /api/scan/front | Scan the fronts pass (optional `resolution` body) |
 | POST | /api/scan/back | Scan the backs pass (must follow a front scan) |
 | POST | /api/scan/complete | Pair fronts/backs and persist the batch |
-| POST | /api/scan/reset | Reset orchestrator to IDLE |
+| POST | /api/scan/reset | Reset orchestrator to IDLE and drop held fronts (409 while SAVING) |
 | GET | /api/scan/state | Current scan workflow state |
 | GET | /api/scan/previews | Thumbnail array for the most recent front-scan detections |
 | GET | /api/scan/preview/:position | Full-resolution base64 preview for one detected photo |
