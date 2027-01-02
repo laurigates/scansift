@@ -5,8 +5,7 @@
 
 import { beforeAll, describe, expect, test } from 'bun:test';
 import sharp from 'sharp';
-import { cropAllPhotos, cropPhoto, MIN_PHOTO_SIZE } from '../../src/server/processing/cropper';
-import type { DetectedPhoto } from '../../src/shared/types';
+import { cropPhoto, MIN_PHOTO_SIZE } from '../../src/server/processing/cropper';
 
 // Test fixtures
 let testImageBuffer: Buffer;
@@ -98,7 +97,7 @@ beforeAll(async () => {
 describe('cropPhoto', () => {
   test('should extract a single photo region', async () => {
     const bounds = { x: 50, y: 50, width: 700, height: 500 };
-    const result = await cropPhoto(testImageBuffer, bounds);
+    const { image: result } = await cropPhoto(testImageBuffer, bounds);
 
     expect(result).toBeInstanceOf(Buffer);
     expect(result.length).toBeGreaterThan(0);
@@ -109,15 +108,40 @@ describe('cropPhoto', () => {
     expect(metadata.height).toBe(500);
   });
 
-  test('should produce high quality JPEG output', async () => {
-    const bounds = { x: 100, y: 100, width: 400, height: 300 };
-    const result = await cropPhoto(testImageBuffer, bounds);
+  test('keeps the pixels of the scan unchanged', async () => {
+    const { data: noise } = await sharp({
+      create: {
+        width: 300,
+        height: 300,
+        channels: 3,
+        background: 'white',
+        noise: { type: 'gaussian', mean: 128, sigma: 40 },
+      },
+    })
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const scan = await sharp(noise, { raw: { width: 300, height: 300, channels: 3 } })
+      .png()
+      .toBuffer();
 
-    const metadata = await sharp(result).metadata();
-    expect(metadata.format).toBe('jpeg');
+    const { image } = await cropPhoto(scan, { x: 20, y: 30, width: 200, height: 150 });
 
-    // File size should indicate good quality (not over-compressed)
-    expect(result.length).toBeGreaterThan(500);
+    const expected = await sharp(scan)
+      .extract({ left: 20, top: 30, width: 200, height: 150 })
+      .raw()
+      .toBuffer();
+    expect((await sharp(image).raw().toBuffer()).equals(expected)).toBe(true);
+  });
+
+  test('returns the clamped bounds with the image', async () => {
+    const { bounds } = await cropPhoto(testImageBuffer, {
+      x: 1400,
+      y: 1000,
+      width: 400,
+      height: 300,
+    });
+
+    expect(bounds).toEqual({ x: 1400, y: 1000, width: 200, height: 200 });
   });
 
   test('should handle bounds at edge of image', async () => {
@@ -128,7 +152,7 @@ describe('cropPhoto', () => {
       height: 150,
     };
 
-    const result = await cropPhoto(testImageBuffer, bounds);
+    const { image: result } = await cropPhoto(testImageBuffer, bounds);
 
     const metadata = await sharp(result).metadata();
     expect(metadata.width).toBe(200);
@@ -144,7 +168,7 @@ describe('cropPhoto', () => {
       height: 300, // Extends 200px beyond edge
     };
 
-    const result = await cropPhoto(testImageBuffer, bounds);
+    const { image: result } = await cropPhoto(testImageBuffer, bounds);
 
     // Should be clamped to available space
     const metadata = await sharp(result).metadata();
@@ -191,7 +215,7 @@ describe('cropPhoto', () => {
       height: MIN_PHOTO_SIZE,
     };
 
-    const result = await cropPhoto(testImageBuffer, bounds);
+    const { image: result } = await cropPhoto(testImageBuffer, bounds);
 
     expect(result).toBeInstanceOf(Buffer);
     const metadata = await sharp(result).metadata();
@@ -214,279 +238,6 @@ describe('cropPhoto', () => {
   });
 });
 
-describe('cropAllPhotos', () => {
-  test('should extract all detected photos from grid', async () => {
-    const detectedPhotos: DetectedPhoto[] = [
-      {
-        image: testImageBuffer,
-        position: 'top-left',
-        bounds: { x: 50, y: 50, width: 700, height: 500 },
-        confidence: 0.95,
-      },
-      {
-        image: testImageBuffer,
-        position: 'top-right',
-        bounds: { x: 850, y: 50, width: 700, height: 500 },
-        confidence: 0.92,
-      },
-      {
-        image: testImageBuffer,
-        position: 'bottom-left',
-        bounds: { x: 50, y: 650, width: 700, height: 500 },
-        confidence: 0.93,
-      },
-      {
-        image: testImageBuffer,
-        position: 'bottom-right',
-        bounds: { x: 850, y: 650, width: 700, height: 500 },
-        confidence: 0.91,
-      },
-    ];
-
-    const result = await cropAllPhotos(testImageBuffer, detectedPhotos);
-
-    expect(result).toHaveLength(4);
-
-    // Verify each cropped photo
-    for (let i = 0; i < result.length; i++) {
-      const cropped = result[i];
-      const detected = detectedPhotos[i];
-
-      expect(cropped.image).toBeInstanceOf(Buffer);
-      expect(cropped.image.length).toBeGreaterThan(0);
-      expect(cropped.position).toBe(detected.position);
-      expect(cropped.bounds).toEqual(detected.bounds);
-      expect(cropped.originalBounds).toEqual(detected.bounds);
-      expect(cropped.enhanced).toBe(false);
-
-      // Verify dimensions
-      const metadata = await sharp(cropped.image).metadata();
-      expect(metadata.width).toBe(detected.bounds.width);
-      expect(metadata.height).toBe(detected.bounds.height);
-    }
-  });
-
-  test('should preserve position metadata', async () => {
-    const detectedPhotos: DetectedPhoto[] = [
-      {
-        image: testImageBuffer,
-        position: 'top-left',
-        bounds: { x: 50, y: 50, width: 700, height: 500 },
-        confidence: 0.95,
-      },
-      {
-        image: testImageBuffer,
-        position: 'bottom-right',
-        bounds: { x: 850, y: 650, width: 700, height: 500 },
-        confidence: 0.91,
-      },
-    ];
-
-    const result = await cropAllPhotos(testImageBuffer, detectedPhotos);
-
-    expect(result[0].position).toBe('top-left');
-    expect(result[1].position).toBe('bottom-right');
-  });
-
-  test('should skip photos with bounds below minimum size', async () => {
-    const detectedPhotos: DetectedPhoto[] = [
-      {
-        image: testImageBuffer,
-        position: 'top-left',
-        bounds: { x: 50, y: 50, width: 700, height: 500 },
-        confidence: 0.95,
-      },
-      {
-        image: testImageBuffer,
-        position: 'top-right',
-        bounds: { x: 850, y: 50, width: MIN_PHOTO_SIZE - 1, height: 500 }, // Too narrow
-        confidence: 0.92,
-      },
-      {
-        image: testImageBuffer,
-        position: 'bottom-left',
-        bounds: { x: 50, y: 650, width: 700, height: MIN_PHOTO_SIZE - 1 }, // Too short
-        confidence: 0.93,
-      },
-      {
-        image: testImageBuffer,
-        position: 'bottom-right',
-        bounds: { x: 850, y: 650, width: 700, height: 500 },
-        confidence: 0.91,
-      },
-    ];
-
-    const result = await cropAllPhotos(testImageBuffer, detectedPhotos);
-
-    // Should only return the 2 valid photos
-    expect(result).toHaveLength(2);
-    expect(result[0].position).toBe('top-left');
-    expect(result[1].position).toBe('bottom-right');
-  });
-
-  test('should handle empty detected photos array', async () => {
-    const result = await cropAllPhotos(testImageBuffer, []);
-
-    expect(result).toEqual([]);
-  });
-
-  test('should clamp photos with out-of-bounds regions', async () => {
-    const detectedPhotos: DetectedPhoto[] = [
-      {
-        image: testImageBuffer,
-        position: 'bottom-right',
-        bounds: {
-          x: testImageMetadata.width - 100,
-          y: testImageMetadata.height - 100,
-          width: 300, // Extends beyond
-          height: 300, // Extends beyond
-        },
-        confidence: 0.91,
-      },
-    ];
-
-    const result = await cropAllPhotos(testImageBuffer, detectedPhotos);
-
-    expect(result).toHaveLength(1);
-
-    // Bounds should be adjusted
-    const metadata = await sharp(result[0].image).metadata();
-    expect(metadata.width).toBeLessThanOrEqual(100);
-    expect(metadata.height).toBeLessThanOrEqual(100);
-  });
-
-  test('should process photos independently (parallel processing)', async () => {
-    const detectedPhotos: DetectedPhoto[] = [
-      {
-        image: testImageBuffer,
-        position: 'top-left',
-        bounds: { x: 50, y: 50, width: 700, height: 500 },
-        confidence: 0.95,
-      },
-      {
-        image: testImageBuffer,
-        position: 'top-right',
-        bounds: { x: 850, y: 50, width: 700, height: 500 },
-        confidence: 0.92,
-      },
-    ];
-
-    const startTime = performance.now();
-    const result = await cropAllPhotos(testImageBuffer, detectedPhotos);
-    const duration = performance.now() - startTime;
-
-    expect(result).toHaveLength(2);
-
-    // Should complete reasonably fast (parallel processing)
-    expect(duration).toBeLessThan(2000);
-  });
-
-  test('should handle single photo', async () => {
-    const detectedPhotos: DetectedPhoto[] = [
-      {
-        image: testImageBuffer,
-        position: 'top-left',
-        bounds: { x: 50, y: 50, width: 700, height: 500 },
-        confidence: 0.95,
-      },
-    ];
-
-    const result = await cropAllPhotos(testImageBuffer, detectedPhotos);
-
-    expect(result).toHaveLength(1);
-    expect(result[0].position).toBe('top-left');
-  });
-});
-
-describe('Integration with enhancement', () => {
-  test('should support enhancement flag', async () => {
-    const detectedPhotos: DetectedPhoto[] = [
-      {
-        image: testImageBuffer,
-        position: 'top-left',
-        bounds: { x: 50, y: 50, width: 700, height: 500 },
-        confidence: 0.95,
-      },
-    ];
-
-    // Test with enhancement option
-    const result = await cropAllPhotos(testImageBuffer, detectedPhotos, {
-      enhance: false,
-    });
-
-    expect(result[0].enhanced).toBe(false);
-  });
-
-  test('should preserve original bounds when enhancement is applied', async () => {
-    const originalBounds = { x: 50, y: 50, width: 700, height: 500 };
-
-    const detectedPhotos: DetectedPhoto[] = [
-      {
-        image: testImageBuffer,
-        position: 'top-left',
-        bounds: originalBounds,
-        confidence: 0.95,
-      },
-    ];
-
-    const result = await cropAllPhotos(testImageBuffer, detectedPhotos, {
-      enhance: false,
-    });
-
-    // Original bounds should be preserved regardless of enhancement
-    expect(result[0].originalBounds).toEqual(originalBounds);
-    expect(result[0].bounds).toEqual(originalBounds);
-  });
-});
-
-describe('Edge cases and validation', () => {
-  test('should reject invalid image buffer', async () => {
-    const invalidBuffer = Buffer.from('not an image');
-    const detectedPhotos: DetectedPhoto[] = [
-      {
-        image: invalidBuffer,
-        position: 'top-left',
-        bounds: { x: 0, y: 0, width: 100, height: 100 },
-        confidence: 0.95,
-      },
-    ];
-
-    await expect(cropAllPhotos(invalidBuffer, detectedPhotos)).rejects.toThrow();
-  });
-
-  test('should handle zero-width bounds gracefully', async () => {
-    const detectedPhotos: DetectedPhoto[] = [
-      {
-        image: testImageBuffer,
-        position: 'top-left',
-        bounds: { x: 50, y: 50, width: 0, height: 500 },
-        confidence: 0.95,
-      },
-    ];
-
-    const result = await cropAllPhotos(testImageBuffer, detectedPhotos);
-
-    // Should skip zero-width photo
-    expect(result).toHaveLength(0);
-  });
-
-  test('should handle zero-height bounds gracefully', async () => {
-    const detectedPhotos: DetectedPhoto[] = [
-      {
-        image: testImageBuffer,
-        position: 'top-left',
-        bounds: { x: 50, y: 50, width: 500, height: 0 },
-        confidence: 0.95,
-      },
-    ];
-
-    const result = await cropAllPhotos(testImageBuffer, detectedPhotos);
-
-    // Should skip zero-height photo
-    expect(result).toHaveLength(0);
-  });
-});
-
 describe('Performance', () => {
   test('should process single crop quickly', async () => {
     const bounds = { x: 50, y: 50, width: 700, height: 500 };
@@ -496,20 +247,5 @@ describe('Performance', () => {
     const duration = performance.now() - startTime;
 
     expect(duration).toBeLessThan(500); // Should complete within 500ms
-  });
-
-  test('should process multiple crops efficiently', async () => {
-    const detectedPhotos: DetectedPhoto[] = Array.from({ length: 4 }, (_i) => ({
-      image: testImageBuffer,
-      position: 'top-left' as const,
-      bounds: { x: 50, y: 50, width: 700, height: 500 },
-      confidence: 0.95,
-    }));
-
-    const startTime = performance.now();
-    await cropAllPhotos(testImageBuffer, detectedPhotos);
-    const duration = performance.now() - startTime;
-
-    expect(duration).toBeLessThan(2000); // Should complete within 2 seconds
   });
 });

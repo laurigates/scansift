@@ -140,7 +140,7 @@ const toCroppedPhoto = (photo: DetectedPhoto): CroppedPhoto => ({
   image: photo.image,
   position: photo.position,
   bounds: photo.bounds,
-  originalBounds: photo.bounds,
+  originalBounds: photo.originalBounds ?? photo.bounds,
   ...(photo.archivalImage && { archivalImage: photo.archivalImage }),
 });
 
@@ -756,9 +756,8 @@ export class ScanOrchestrator extends EventEmitter {
     for (const photo of detectedPhotos) {
       try {
         // Extract region from raw image. cropPhoto clamps a region that
-        // overruns the scan and throws on one it cannot use; cropAllPhotos is
-        // not used because it drops such photos silently.
-        const cropped = await this.cropPhoto(rawImage, photo.bounds);
+        // overruns the scan and throws on one it cannot use.
+        const { image: cropped, bounds } = await this.cropPhoto(rawImage, photo.bounds);
 
         // Straighten (FR-5.2) and enhance the cropped photo
         const skew = await this.estimateSkewAngle(cropped);
@@ -772,6 +771,8 @@ export class ScanOrchestrator extends EventEmitter {
         // Update photo with processed image
         processed.push({
           ...photo,
+          bounds,
+          originalBounds: photo.bounds,
           image: enhanced.buffer,
           ...(enhanced.archivalBuffer && { archivalImage: enhanced.archivalBuffer }),
         });
@@ -820,8 +821,9 @@ export class ScanOrchestrator extends EventEmitter {
     try {
       const back = this.backScanResult;
       const scanDate = front.timestamp.toISOString();
+      // Keyed by image, not by position: two fronts can share a grid cell.
       const detectionConfidence = new Map(
-        front.detectedPhotos.map((photo) => [photo.position, photo.confidence]),
+        front.detectedPhotos.map((photo) => [photo.image, photo.confidence]),
       );
 
       db.transaction((tx) => {
@@ -865,7 +867,7 @@ export class ScanOrchestrator extends EventEmitter {
               // OCR confidence of the side the text came from; without OCR
               // text, the front's detection confidence.
               confidenceScore:
-                textMeta?.confidence ?? detectionConfidence.get(pair.position) ?? null,
+                textMeta?.confidence ?? detectionConfidence.get(pair.front.image) ?? null,
             })
             .returning({ id: photos.id })
             .get();

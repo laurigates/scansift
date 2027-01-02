@@ -1032,6 +1032,13 @@ describe('ScanOrchestrator', () => {
       const crop = await sharp(cropsSeenByEnhancer[0]).metadata();
       expect(crop.width).toBe(100);
       expect(crop.height).toBe(100);
+      expect(result.detectedPhotos[0]?.bounds).toEqual({ x: 300, y: 300, width: 100, height: 100 });
+      expect(result.detectedPhotos[0]?.originalBounds).toEqual({
+        x: 300,
+        y: 300,
+        width: 200,
+        height: 200,
+      });
       await cleanup();
     });
 
@@ -1120,7 +1127,7 @@ describe('ScanOrchestrator', () => {
   });
 
   describe('pairing through the pairing module', () => {
-    test('duplicate front positions produce one pair, keeping the first front', async () => {
+    test('fronts that share a grid position are all saved', async () => {
       detectPhotosImpl = async () => ({
         photos: [
           makeDetectedPhoto('top-left', { bounds: { x: 0, y: 0, width: 100, height: 100 } }),
@@ -1138,11 +1145,16 @@ describe('ScanOrchestrator', () => {
 
       const result = await orchestrator.completeBatch();
 
-      expect(result.pairsSaved).toBe(1);
+      expect(result.pairsSaved).toBe(2);
       const images = (await listProcessed(tmp)).filter((f) => f.endsWith('.jpg'));
-      expect(images).toEqual([join('unknown', 'unknown_001_front.jpg')]);
-      const saved = await readFile(join(result.outputDirectory, images[0] ?? ''));
-      expect(saved.toString()).toBe('enhanced-1');
+      expect(images.sort()).toEqual([
+        join('unknown', 'unknown_001_front.jpg'),
+        join('unknown', 'unknown_002_front.jpg'),
+      ]);
+      const saved = await Promise.all(
+        images.map((image) => readFile(join(result.outputDirectory, image), 'utf8')),
+      );
+      expect(saved).toEqual(['enhanced-1', 'enhanced-2']);
       await cleanup();
     });
 

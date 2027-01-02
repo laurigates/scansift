@@ -227,8 +227,9 @@ import { detectPhotos } from '../detection/photo-detector';
 import { cropPhoto } from '../processing/cropper';
 ```
 
-- Extracts each detected region from the raw scan as JPEG (quality 92)
-- Clamps a region that overruns the scan to the scan's edge
+- Extracts each detected region from the raw scan as a lossless PNG
+- Clamps a region that overruns the scan to the scan's edge, and returns the
+  clamped bounds with the image
 - A region the cropper rejects (start outside the scan, or under 100px after
   clamping) fails the scan with `ProcessingError`
 
