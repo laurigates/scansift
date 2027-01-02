@@ -22,7 +22,21 @@ export type ScanState =
     }
   | { status: 'saving'; batchId: string }
   | { status: 'complete'; batchId: string; photosSaved: number }
-  | { status: 'error'; message: string; recoverable: boolean };
+  | {
+      status: 'error';
+      message: string;
+      recoverable: boolean;
+      /** Set when the failure left scanned fronts that can still be used. */
+      batch?: HeldBatch;
+    };
+
+// Fronts kept after a failed back scan or a failed save
+export interface HeldBatch {
+  frontScanId: string;
+  photosDetected: number;
+  /** The step that failed: scan the backs again (or skip them), or save again. */
+  failed: 'backs' | 'save';
+}
 
 // Grid positions for photo placement
 export type GridPosition = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';

@@ -104,14 +104,16 @@ orchestrator.on('batch:complete', (result: BatchResult) => {
 | State | Description | Next States |
 |-------|-------------|-------------|
 | `idle` | Ready to start scanning | `scanning_fronts` |
-| `scanning_fronts` | Scanning front side | `processing_fronts`, `error` |
-| `processing_fronts` | Detecting and enhancing photos | `ready_for_backs`, `error` |
+| `scanning_fronts` | Scanning front side | `processing_fronts`, `idle` (cancelled), `error` |
+| `processing_fronts` | Detecting and enhancing photos | `ready_for_backs`, `idle` (cancelled), `error` |
 | `ready_for_backs` | Fronts complete, ready for backs | `scanning_backs`, `saving` |
-| `scanning_backs` | Scanning back side | `processing_backs`, `error` |
-| `processing_backs` | Processing back photos | `ready_for_backs`, `error` |
+| `scanning_backs` | Scanning back side | `processing_backs`, `ready_for_backs` (cancelled), `saving` (skipped), `error` |
+| `processing_backs` | Processing back photos | `saving` (with `autoSave`, or skipped), `ready_for_backs`, `error` |
 | `saving` | Pairing and saving photos | `complete`, `error` |
-| `complete` | Batch saved successfully | `idle` |
-| `error` | Error occurred | `idle` (after reset) |
+| `complete` | Batch saved successfully | `idle` (reset), `scanning_fronts` |
+| `error` | Error occurred | `idle` (reset); `scanning_fronts` without held fronts; `scanning_backs` or `saving` with them |
+
+Every state except `saving` can go to `idle` through `reset()`.
 
 ### State Properties
 
@@ -127,7 +129,14 @@ type ScanState =
   | { status: 'processing_backs'; frontScanId: string; backScanId: string; progress: number }
   | { status: 'saving'; batchId: string }
   | { status: 'complete'; batchId: string; photosSaved: number }
-  | { status: 'error'; message: string; recoverable: boolean };
+  | { status: 'error'; message: string; recoverable: boolean; batch?: HeldBatch };
+
+// Present when fronts are still held after the error
+interface HeldBatch {
+  frontScanId: string;
+  photosDetected: number;
+  failed: 'backs' | 'save';
+}
 ```
 
 ## API Reference
@@ -173,9 +182,12 @@ Start scanning front sides of photos.
 - `DetectionError`: No photos detected
 - `ProcessingError`: Enhancement failed
 
-#### `startBackScan(options?: ScanOptions): Promise<ScanResult>`
+#### `startBackScan(options?: ScanOptions, { autoSave }?): Promise<ScanResult>`
 
 Start scanning back sides of photos. Must be called after `startFrontScan()`.
+Also accepted after a failed back scan or save, which keep the fronts. With
+`autoSave: true` the batch is paired and saved afterwards, without a separate
+`completeBatch()` call.
 
 **Returns:** `ScanResult` with detected photos
 
@@ -183,7 +195,9 @@ Start scanning back sides of photos. Must be called after `startFrontScan()`.
 
 #### `completeBatch(): Promise<BatchResult>`
 
-Pair front and back photos, then save to filesystem.
+Pair front and back photos, then save to filesystem. Rejected while a scan or
+another save is running. After a failed save, a second call writes only the
+pairs still missing.
 
 **Returns:** `BatchResult` with save details
 
@@ -191,13 +205,24 @@ Pair front and back photos, then save to filesystem.
 
 - `StorageError`: Failed to save photos
 
+#### `cancelScan(scanId: string): Promise<boolean>`
+
+Cancel the scan in flight, in any phase before saving. A cancelled front scan
+returns to `idle`, a cancelled back scan to `ready_for_backs`. Emits one
+`scan:error` with the message "Scan cancelled by user".
+
+#### `skipBacks(): Promise<boolean>`
+
+Pair and save the fronts only, abandoning a back scan in flight.
+
 #### `getState(): ScanState`
 
 Get current workflow state.
 
 #### `reset(): void`
 
-Reset orchestrator to idle state. Call this after an error to start fresh.
+Reset orchestrator to idle state, dropping held fronts and abandoning a scan in
+flight. Throws while a batch is being saved.
 
 ## Integration Points
 

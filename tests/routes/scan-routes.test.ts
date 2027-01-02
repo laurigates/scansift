@@ -497,6 +497,15 @@ describe('scan routes', () => {
       expect(orch.reset).toHaveBeenCalledTimes(1);
     });
 
+    test('returns 409 while a batch is being saved', async () => {
+      orch.reset.mockImplementation(() => {
+        throw new Error('Cannot reset from state: saving');
+      });
+
+      const res = await request(testApp.baseUrl, '/api/scan/reset', { method: 'POST' });
+      expect(res.status).toBe(409);
+    });
+
     test('returns 500 if reset throws', async () => {
       orch.reset.mockImplementation(() => {
         throw new Error('reset failed');
