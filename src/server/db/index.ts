@@ -29,8 +29,13 @@ export const createDb = (path: string) => {
   if (path !== ':memory:') {
     client.exec('PRAGMA journal_mode=WAL;');
   }
+  // Off while migrating: a migration that rebuilds a table needs it, and the
+  // pragma is a no-op inside the transaction drizzle runs migrations in.
+  client.exec('PRAGMA foreign_keys=OFF;');
   const db = drizzle(client, { schema });
   migrate(db, { migrationsFolder: join(__dirname, 'migrations') });
+  // SQLite leaves foreign keys unchecked unless each connection asks for it.
+  client.exec('PRAGMA foreign_keys=ON;');
   return db;
 };
 
