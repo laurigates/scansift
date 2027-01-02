@@ -291,7 +291,7 @@ the front's). Photos without a date go to `unknown/`:
 
 ```text
 ./scanned-photos/
-  ├── raw/                              # unprocessed scans
+  ├── raw/                              # unprocessed scans (.jpg, or .png for a PNG scan)
   └── processed/
       ├── 1987/
       │   └── 06/
@@ -332,10 +332,11 @@ const DEFAULT_SCAN_TIMEOUT = 120000; // 2 minutes
 Off by default. The constructor option `archivalPng: true` (set by the server
 from the environment variable `ARCHIVE_PNG=true`) writes a lossless PNG beside
 each JPEG under the same base name, e.g. `1987-06-14_001_front.png`. The PNG
-is encoded from the enhanced image before JPEG compression; the scan itself is
-still fetched from the scanner as JPEG. The PNG carries the
-same EXIF date as the JPEG (in an `eXIf` chunk) and is listed in the sidecar as
-`frontArchival` / `backArchival`.
+is encoded from the enhanced image before JPEG compression. The scan is
+requested as PNG if the scanner's capabilities list `image/png`, otherwise (or
+if the scanner refuses the PNG job) in the format of the scan options. The PNG
+carries the same EXIF date as the JPEG (in an `eXIf` chunk) and is listed in
+the sidecar as `frontArchival` / `backArchival`.
 
 ### Enhancement Preset
 

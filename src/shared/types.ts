@@ -47,6 +47,8 @@ export interface ScanOptions {
   resolution: 300 | 600;
   colorMode: 'RGB24' | 'Grayscale8';
   format: 'image/jpeg' | 'image/png';
+  /** Scan as PNG instead of `format` when the scanner lists PNG support. */
+  preferLossless?: boolean;
 }
 
 // Detected photo from a scan

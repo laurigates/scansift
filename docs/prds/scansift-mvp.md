@@ -244,14 +244,17 @@ requirements still need implementation work.
   `src/server/processing/cropper.ts`, which the orchestrator calls for every
   detected photo, extracts the raw detected bounds with no inset/outset margin.
 - **`originals/` path drift (FR-5.5).** Raw scans are saved to
-  `{outputDirectory}/raw/{scanId}-{front|back}.jpg`, not `originals/`. The
-  intent (preserve unprocessed scan) is met; only the directory name differs.
-- **PNG archival (FR-5.4) is opt-in and lossless from the enhancement stage
-  only.** With `ARCHIVE_PNG=true` each photo also gets a `.png` under the same
+  `{outputDirectory}/raw/{scanId}-{front|back}.jpg` (`.png` for a PNG scan),
+  not `originals/`. The intent (preserve unprocessed scan) is met; only the
+  directory name differs.
+- **PNG archival (FR-5.4) is opt-in and not lossless end to end.** With `ARCHIVE_PNG=true` each photo also gets a `.png` under the same
   base name, encoded from the enhanced image before JPEG compression. The
-  scanner source is still fetched as JPEG, so the PNG does not undo the
-  scanner's compression. The PNG carries the same EXIF date as the JPEG and is
-  listed in the sidecar (`frontArchival`, `backArchival`), not in the database. JPEG quality is `95` (mozjpeg), not the `92` originally specified —
+  scan is then requested as PNG if the scanner's capabilities list it, else as
+  JPEG; this has been run against the fake eSCL server only, not a real
+  scanner. `cropPhoto` still encodes each crop as JPEG (quality 92) before
+  enhancement, so the PNG contains that loss. The PNG carries the same EXIF date as the JPEG and is
+  listed in the sidecar (`frontArchival`, `backArchival`), not in the
+  database. JPEG quality is `95` (mozjpeg), not the `92` originally specified —
   this PRD has been updated to match reality.
 - **`scan:cancel` has no client caller.** The server handler cancels the eSCL
   job and returns the orchestrator to `idle`, but the client has no cancel

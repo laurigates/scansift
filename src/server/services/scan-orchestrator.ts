@@ -631,7 +631,8 @@ export class ScanOrchestrator extends EventEmitter {
       // Perform the actual scan using eSCL protocol
       const imageBuffer = await this.esclPerformScan(
         scanner,
-        options,
+        // An archival PNG should not start from a JPEG if that can be avoided.
+        this.enhancementOptions.archivalPng ? { ...options, preferLossless: true } : options,
         this.scanTimeout,
         progressCallback,
         onJobCreated,
@@ -728,7 +729,8 @@ export class ScanOrchestrator extends EventEmitter {
   }
 
   /**
-   * Save raw scan to temporary storage
+   * Save raw scan to temporary storage. The extension follows the data, not
+   * the requested format, because the scanner has the last word on that.
    */
   private async saveRawScan(
     buffer: Buffer,
@@ -738,7 +740,8 @@ export class ScanOrchestrator extends EventEmitter {
     const rawDir = join(this.outputDirectory, 'raw');
     await mkdir(rawDir, { recursive: true });
 
-    const filename = `${scanId}-${type}.jpg`;
+    const extension = buffer.subarray(0, 4).toString('latin1') === '\x89PNG' ? 'png' : 'jpg';
+    const filename = `${scanId}-${type}.${extension}`;
     const filepath = join(rawDir, filename);
 
     await writeFile(filepath, buffer);

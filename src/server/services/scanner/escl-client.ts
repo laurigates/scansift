@@ -7,6 +7,7 @@
 
 import type { ScanOptions } from '@/shared/types';
 import { ScannerError } from '../../errors';
+import { logger } from '../../logger';
 import type { DiscoveredScanner } from './discovery';
 
 /**
@@ -144,6 +145,60 @@ export const createScanJob = async (
 };
 
 /**
+ * How long to wait for the capabilities document. It only decides the image
+ * format, so a slow scanner falls back to the default format.
+ */
+const CAPABILITIES_TIMEOUT_MS = 5000;
+
+/**
+ * Whether the scanner lists PNG among its document formats. PNG is the only
+ * lossless format looked for: a TIFF or PDF may hold JPEG-compressed data.
+ *
+ * Any failure to read the capabilities counts as "no".
+ */
+const supportsPng = async (scanner: DiscoveredScanner): Promise<boolean> => {
+  try {
+    const response = await fetch(`${getScannerBaseUrl(scanner)}/eSCL/ScannerCapabilities`, {
+      signal: AbortSignal.timeout(CAPABILITIES_TIMEOUT_MS),
+      tls: { rejectUnauthorized: false },
+      // biome-ignore lint/suspicious/noExplicitAny: Bun's fetch API supports tls option
+    } as any);
+    return (
+      response.ok &&
+      /<(?:\w+:)?DocumentFormat(?:Ext)?>\s*image\/png\s*</i.test(await response.text())
+    );
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Create the scan job for performScan. With `preferLossless` the job asks for
+ * PNG when the scanner lists it, and is repeated with the original format if
+ * the scanner then refuses the PNG job.
+ */
+const createPreferredScanJob = async (
+  scanner: DiscoveredScanner,
+  options: ScanOptions,
+): Promise<ScanJobResult> => {
+  if (options.preferLossless && options.format !== 'image/png') {
+    if (await supportsPng(scanner)) {
+      const result = await createScanJob(scanner, { ...options, format: 'image/png' });
+      if (result.success) {
+        return result;
+      }
+      logger.warn(
+        { scanner: scanner.name, error: result.error },
+        `PNG scan job refused; retrying as ${options.format}`,
+      );
+    } else {
+      logger.info({ scanner: scanner.name }, `Scanner lists no PNG; scanning as ${options.format}`);
+    }
+  }
+  return createScanJob(scanner, options);
+};
+
+/**
  * Wait for scan to complete by polling scanner status
  *
  * The Epson ET-3750 (and similar scanners) stays in "Processing" state
@@ -250,7 +305,7 @@ export const downloadDocument = async (jobUrl: string): Promise<Buffer> => {
  * 3. Download the scanned image
  *
  * @param scanner - The discovered scanner
- * @param options - Scan options (resolution, colorMode, format)
+ * @param options - Scan options (resolution, colorMode, format, preferLossless)
  * @param timeoutMs - Timeout for scan operation
  * @param onProgress - Optional progress callback
  * @returns Promise resolving to scanned image buffer
@@ -265,7 +320,7 @@ export const performScan = async (
   // Step 1: Create scan job
   onProgress?.('initiating', 0);
 
-  const jobResult = await createScanJob(scanner, options);
+  const jobResult = await createPreferredScanJob(scanner, options);
 
   if (!jobResult.success || !jobResult.jobUrl) {
     throw new ScannerError(`Failed to create scan job: ${jobResult.error ?? 'Unknown error'}`);
