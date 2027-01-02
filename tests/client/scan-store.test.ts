@@ -95,7 +95,6 @@ beforeEach(() => {
     state: { status: 'idle' },
     socket: null,
     previews: [...EMPTY_PREVIEWS],
-    scannerAvailable: null,
   });
 });
 
@@ -132,7 +131,6 @@ describe('useScanStore', () => {
       expect(currentSocket.listenerCount('scan:error')).toBe(1);
       expect(currentSocket.listenerCount('photos:detected')).toBe(1);
       expect(currentSocket.listenerCount('state:changed')).toBe(1);
-      expect(currentSocket.listenerCount('scanner:status')).toBe(1);
       expect(currentSocket.io.listenerCount('reconnect_failed')).toBe(1);
     });
 
@@ -214,33 +212,11 @@ describe('useScanStore', () => {
     });
   });
 
-  describe('event: scanner:status', () => {
-    // getInitialState() rather than getState(): beforeEach overwrites the
-    // data fields, which would hide a wrong initial value.
-    test('scannerAvailable is null before any status event', () => {
-      expect(useScanStore.getInitialState().scannerAvailable).toBeNull();
-    });
-
-    test('records scanner availability', () => {
-      useScanStore.getState().connect();
-
-      currentSocket.fire('scanner:status', { type: 'scanner:status', available: true });
-      expect(useScanStore.getState().scannerAvailable).toBe(true);
-
-      currentSocket.fire('scanner:status', { type: 'scanner:status', available: false });
-      expect(useScanStore.getState().scannerAvailable).toBe(false);
-    });
-
-    test('does not change the workflow state', () => {
-      useScanStore.getState().connect();
-      useScanStore.setState({
-        state: { status: 'ready_for_backs', frontScanId: 'front-1', photosDetected: 2 },
-      });
-
-      currentSocket.fire('scanner:status', { type: 'scanner:status', available: false });
-
-      expect(useScanStore.getState().state.status).toBe('ready_for_backs');
-    });
+  // ScannerStatus polls /api/scanner/status, so the value the server pushes
+  // once per connection is not kept.
+  test('does not listen for scanner:status', () => {
+    useScanStore.getState().connect();
+    expect(currentSocket.listenerCount('scanner:status')).toBe(0);
   });
 
   describe('disconnect', () => {

@@ -29,8 +29,6 @@ interface ScanStore {
   socket: Socket | null;
   /** Always 4 slots, ordered as GRID_POSITIONS. */
   previews: PreviewSlots;
-  /** Last scanner availability pushed by the server; null until the first scanner:status event. */
-  scannerAvailable: boolean | null;
   connect: () => void;
   disconnect: () => void;
   startScan: (type: 'front' | 'back') => Promise<void>;
@@ -44,7 +42,6 @@ export const useScanStore = create<ScanStore>((set, get) => ({
   state: { status: 'idle' },
   socket: null,
   previews: toPreviewSlots([]),
-  scannerAvailable: null,
 
   connect: () => {
     const existingSocket = get().socket;
@@ -80,10 +77,6 @@ export const useScanStore = create<ScanStore>((set, get) => ({
     // The server sends its workflow state on connect and on every transition.
     socket.on('state:changed', (state: ScanState) => {
       set({ state });
-    });
-
-    socket.on('scanner:status', (data: ServerEvent & { type: 'scanner:status' }) => {
-      set({ scannerAvailable: data.available });
     });
 
     socket.on('scan:progress', (data: ServerEvent & { type: 'scan:progress' }) => {
