@@ -212,6 +212,12 @@ describe('extractMetadata — date extraction', () => {
     ['Aug 85', new Date(1985, 7, 1), 'month'],
     ['June-August 1985', new Date(1985, 5, 1), 'month'],
     ['June 14-16 1987', new Date(1987, 5, 14), 'day'],
+    ["June 14 '87", new Date(1987, 5, 14), 'day'],
+    ["June 14, '87", new Date(1987, 5, 14), 'day'],
+    ['Aug \u201985', new Date(1985, 7, 1), 'month'],
+    ["Xmas Dec '05", new Date(2005, 11, 1), 'month'],
+    ['6/14/49', new Date(1949, 5, 14), 'day'],
+    ['6/14/05', new Date(2005, 5, 14), 'day'],
   ] as const)('reads "%s" with the precision it was written in', async (text, day, precision) => {
     setMockText(text);
 
@@ -231,8 +237,8 @@ describe('extractMetadata — date extraction', () => {
     'yesterday',
     '2 years ago',
     'this year',
-    "June 14 '87",
-  ])('finds no date in "%s", which chrono-node completes from today', async (text) => {
+    'June 14 2087',
+  ])('finds no date in "%s", which has no usable year', async (text) => {
     setMockText(text);
 
     const result = await extractMetadata(blankImageBuffer);

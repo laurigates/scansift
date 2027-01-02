@@ -26,6 +26,19 @@ const MIN_WORD_CONFIDENCE = 30;
  */
 const REFERENCE_DATES = [new Date(2000, 0, 1, 12), new Date(2010, 0, 1, 12)] as const;
 
+/** An abbreviated year: '87 (also with a typographic apostrophe or backtick). */
+const APOSTROPHE_YEAR = /(?<!\w)['\u2018\u2019`](\d{2})(?!\w)/g;
+
+/**
+ * Write '87 as 1987, which chrono-node does not read. A photo cannot be from
+ * the future, so the century is the latest one that does not put it there.
+ */
+const expandApostropheYears = (text: string): string =>
+  text.replace(APOSTROPHE_YEAR, (_, digits: string) => {
+    const year = 2000 + Number(digits);
+    return String(year > new Date().getFullYear() ? year - 100 : year);
+  });
+
 /**
  * Find the first date in `text` whose year is written in the text.
  *
@@ -35,17 +48,29 @@ const REFERENCE_DATES = [new Date(2000, 0, 1, 12), new Date(2010, 0, 1, 12)] as 
  * is reported through the precision instead, and set to the 1st / January.
  * chrono-node does not parse a bare year ("1985", "Summer 1985").
  */
-const findPhotoDate = (text: string): { date: Date; precision: DatePrecision } | undefined => {
+const findPhotoDate = (rawText: string): { date: Date; precision: DatePrecision } | undefined => {
+  const text = expandApostropheYears(rawText);
   const [results, others] = REFERENCE_DATES.map((reference) => parse(text, reference));
-  const start = results?.find((result) =>
+  const match = results?.find((result) =>
     others?.some(
       (other) =>
         other.index === result.index && other.start.get('year') === result.start.get('year'),
     ),
-  )?.start;
-  const year = start?.get('year');
-  if (!start || year == null) {
+  );
+  const start = match?.start;
+  const parsedYear = start?.get('year');
+  if (!start || parsedYear == null) {
     return undefined;
+  }
+
+  // chrono-node reads 6/14/49 as 2049. A future year written in full is
+  // misread text, not a date.
+  let year = parsedYear;
+  if (year > new Date().getFullYear()) {
+    if (match.text.includes(String(year))) {
+      return undefined;
+    }
+    year -= 100;
   }
 
   if (!start.isCertain('month')) {
@@ -54,7 +79,9 @@ const findPhotoDate = (text: string): { date: Date; precision: DatePrecision } |
   if (!start.isCertain('day')) {
     return { date: new Date(year, (start.get('month') ?? 1) - 1, 1, 12), precision: 'month' };
   }
-  return { date: start.date(), precision: 'day' };
+  const date = start.date();
+  date.setFullYear(year);
+  return { date, precision: 'day' };
 };
 
 /**

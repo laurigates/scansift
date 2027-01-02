@@ -227,7 +227,8 @@ requirements still need implementation work.
 - **OCR (US-3.1, FR-6.1–6.4) reads English only.** `ocr.ts` loads Tesseract's
   `eng` model and parses dates with chrono-node's default (English) parser. If
   OCR fails for a photo, the photo is saved without a date. chrono-node does
-  not parse a bare year ("Summer 1985"), so such photos count as undated.
+  not parse a bare year ("Summer 1985"), so such photos count as undated. A
+  two-digit year that would lie in the future is read as 19YY.
 - **EXIF dates are always full dates (FR-6.3).** A month-only date ("August
   1985") is written to EXIF as the 1st of the month at 12:00:00. The sidecar
   has the date as written (`photoDate: "1985-08"`) and its
