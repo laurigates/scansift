@@ -64,12 +64,15 @@ src/
 │   ├── detection/       # Photo detection via Sharp-based Sobel edge detection
 │   ├── processing/      # Cropping, deskew, enhancement, pairing, OCR, file organization
 │   ├── routes/          # REST API endpoints (/api/...)
+│   ├── db/              # SQLite schema and migrations (Drizzle)
 │   ├── services/        # Scanner discovery (mDNS), eSCL client, scan orchestrator
+│   ├── types/           # Fastify type augmentation
 │   └── websocket/       # Socket.IO event handlers
 └── shared/              # Shared types and constants
 tests/
-├── processing/          # Cropper, enhancer, pairing tests
-├── scanner/             # eSCL client tests
+├── client/ db/ detection/ processing/ routes/ scanner/ services/ websocket/
+│                        # Unit and server tests, by module
+├── integration/         # Full scan flow against a fake eSCL scanner
 ├── e2e/                 # Playwright E2E tests
 └── setup.ts             # Global test setup (in-memory SQLite database)
 scripts/                 # Developer utility scripts
@@ -101,7 +104,7 @@ Managed by `pre-commit` (Python-based). Hooks run automatically on commit:
 3. Biome check (lint + format)
 4. Gitleaks secret detection
 
-Install hooks: `pre-commit install` (runs automatically via `bun install` prepare script)
+Install hooks: `bun install` runs `scripts/install-hooks.sh`, which calls `pre-commit install` if the hooks are missing
 
 ## Known Limitations
 

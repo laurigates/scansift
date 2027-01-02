@@ -148,9 +148,10 @@ jobs:
             ${{ steps.changed.outputs.files }}
 
             ## Focus areas
-            - **Common Commands** sections in README/CLAUDE.md vs scripts in `package.json`
+            The docs-consistency job already checks the commands and file paths in
+            `README.md` and `CLAUDE.md`, so leave those out.
+
             - **Tech Stack** sections vs actual dependencies in `package.json`
-            - **File paths** referenced in docs vs the real `src/` layout
             - **Architecture** descriptions vs current module structure
             - **Known Limitations** vs features that are now implemented
             - **Code examples** vs current API shape (function signatures, types)
