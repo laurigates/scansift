@@ -8,6 +8,7 @@ import {
   buildSidecar,
   nextSequence,
   resolvePhotoDate,
+  resolvePhotoDatePrecision,
   writeExifDate,
 } from '../../src/server/processing/organizer';
 import type { CroppedPhoto, PhotoMetadata, PhotoPair } from '../../src/shared/types';
@@ -65,7 +66,33 @@ describe('resolvePhotoDate', () => {
   });
 });
 
+describe('resolvePhotoDatePrecision', () => {
+  test('belongs to the side the date came from', () => {
+    const month = {
+      confidence: 0.5,
+      extractedDate: june14,
+      extractedDatePrecision: 'month',
+    } as const;
+    const day = { confidence: 0.5, extractedDate: march3, extractedDatePrecision: 'day' } as const;
+    expect(resolvePhotoDatePrecision(pairOf(day, month))).toBe('month');
+    expect(resolvePhotoDatePrecision(pairOf(month, day))).toBe('day');
+    expect(resolvePhotoDatePrecision(pairOf(month, { confidence: 0.5 }))).toBe('month');
+  });
+});
+
 describe('buildOutputPaths', () => {
+  test('a month-only date has no day in the name', () => {
+    const paths = buildOutputPaths('/out', new Date(1985, 7, 1, 12), 1, 'month');
+    const base = join('/out', 'processed', '1985', '08', '1985-08_001');
+    expect(paths.frontPath).toBe(`${base}_front.jpg`);
+    expect(paths.sidecarPath).toBe(`${base}.json`);
+  });
+
+  test('a year-only date has no month in the name or directory', () => {
+    const paths = buildOutputPaths('/out', new Date(1985, 0, 1, 12), 1, 'year');
+    expect(paths.frontPath).toBe(join('/out', 'processed', '1985', '1985_001_front.jpg'));
+  });
+
   test('dated photos go to processed/YYYY/MM with a YYYY-MM-DD_NNN base name', () => {
     const paths = buildOutputPaths('/out', june14, 1);
     expect(paths.directory).toBe(join('/out', 'processed', '1987', '06'));
@@ -153,6 +180,14 @@ describe('nextSequence', () => {
     expect(await nextSequence(dir, 'unknown')).toBe(1);
   });
 
+  test('keeps month-only and full dates of the same month apart', async () => {
+    await writeFile(join(dir, '1985-08-01_007_front.jpg'), '');
+    expect(await nextSequence(dir, '1985-08')).toBe(1);
+    await writeFile(join(dir, '1985-08_003_front.jpg'), '');
+    expect(await nextSequence(dir, '1985-08')).toBe(4);
+    expect(await nextSequence(dir, '1985-08-01')).toBe(8);
+  });
+
   test('propagates errors other than a missing directory', async () => {
     const file = join(dir, 'a-file');
     await writeFile(file, '');
@@ -182,18 +217,37 @@ describe('buildSidecar', () => {
       gridPosition: 'top-left',
       scanDate: '2026-11-13T10:00:00.000Z',
       photoDate: '1987-06-14',
+      photoDatePrecision: 'day',
       front: '1987-06-14_001_front.jpg',
       back: '1987-06-14_001_back.jpg',
+      frontArchival: null,
+      backArchival: null,
       ocr: {
         front: { extractedText: null, extractedDate: null, confidence: 0.3, words: [] },
         back: {
           extractedText: 'June 14 1987',
-          extractedDate: june14.toISOString(),
+          extractedDate: '1987-06-14',
           confidence: 0.8,
           words: [{ text: 'June', confidence: 0.9 }],
         },
       },
     });
+  });
+
+  test('records a month-only date without a day', () => {
+    const date = new Date(1985, 7, 1, 12);
+    const pair = pairOf(undefined, {
+      extractedText: 'August 1985',
+      extractedDate: date,
+      extractedDatePrecision: 'month',
+      confidence: 0.8,
+    });
+    const paths = buildOutputPaths('/out', date, 1, 'month');
+    const sidecar = buildSidecar(pair, paths, 'batch-1', scanTimestamp);
+
+    expect(sidecar.photoDate).toBe('1985-08');
+    expect(sidecar.photoDatePrecision).toBe('month');
+    expect(sidecar.ocr.back?.extractedDate).toBe('1985-08');
   });
 
   test('keeps extracted text when no date was found', () => {
@@ -206,10 +260,25 @@ describe('buildSidecar', () => {
     );
 
     expect(sidecar.photoDate).toBeNull();
+    expect(sidecar.photoDatePrecision).toBeNull();
     expect(sidecar.front).toBe('unknown_002_front.jpg');
     expect(sidecar.ocr.back?.extractedText).toBe('Grandma and Bob');
     expect(sidecar.ocr.back?.words).toEqual([]);
     expect(sidecar.ocr.front).toBeNull();
+  });
+
+  test('lists the archival PNG of each side that has one', () => {
+    const pair = pairOf(undefined, { confidence: 0.1 });
+    pair.front.archivalImage = Buffer.from('png');
+    const paths = buildOutputPaths('/out', undefined, 1);
+
+    const frontOnly = buildSidecar(pair, paths, 'batch-1', scanTimestamp);
+    expect(frontOnly.frontArchival).toBe('unknown_001_front.png');
+    expect(frontOnly.backArchival).toBeNull();
+
+    if (pair.back) pair.back.archivalImage = Buffer.from('png');
+    const both = buildSidecar(pair, paths, 'batch-1', scanTimestamp);
+    expect(both.backArchival).toBe('unknown_001_back.png');
   });
 
   test('has null back entries for a front-only pair', () => {
@@ -252,6 +321,61 @@ describe('writeExifDate', () => {
     expect(
       exif.includes(Buffer.from([0x90, 0x03])) || exif.includes(Buffer.from([0x03, 0x90])),
     ).toBe(true);
+  });
+
+  const makeDetailedJpeg = async () => {
+    const pixels = Buffer.from(Array.from({ length: 64 * 48 * 3 }, (_, i) => (i * i * 31) % 256));
+    return sharp(pixels, { raw: { width: 64, height: 48, channels: 3 } })
+      .jpeg({ quality: 95, mozjpeg: true })
+      .toBuffer();
+  };
+  const rawPixels = (image: Buffer) => sharp(image).raw().toBuffer();
+
+  test('leaves the decoded pixels and the encoded image data unchanged', async () => {
+    const original = await makeDetailedJpeg();
+    const tagged = await writeExifDate(original, june14);
+
+    expect((await rawPixels(tagged)).equals(await rawPixels(original))).toBe(true);
+    // Everything from the quantization tables on is the same bytes.
+    const imageData = original.subarray(original.indexOf(Buffer.from([0xff, 0xdb])));
+    expect(tagged.subarray(-imageData.length).equals(imageData)).toBe(true);
+  });
+
+  test('replaces an EXIF block that is already there', async () => {
+    const once = await writeExifDate(await makeDetailedJpeg(), march3);
+    const twice = await writeExifDate(once, june14);
+
+    expect(twice.length).toBe(once.length);
+    expect(twice.includes('1990:03:03')).toBe(false);
+    const exif = (await sharp(twice).metadata()).exif;
+    expect(exif?.toString('latin1')).toContain('1987:06:14 12:00:00');
+  });
+
+  test('writes the date to a PNG without changing its pixels or image data', async () => {
+    const original = await sharp(await makeDetailedJpeg())
+      .png()
+      .toBuffer();
+    const tagged = await writeExifDate(original, june14);
+
+    const metadata = await sharp(tagged).metadata();
+    expect(metadata.format).toBe('png');
+    expect(metadata.exif?.toString('latin1').split('1987:06:14 12:00:00').length).toBe(3);
+    expect((await rawPixels(tagged)).equals(await rawPixels(original))).toBe(true);
+    // Everything after the 8-byte signature and the IHDR chunk is the same bytes.
+    expect(tagged.subarray(-(original.length - 33)).equals(original.subarray(33))).toBe(true);
+  });
+
+  test('keeps an ICC profile', async () => {
+    const original = await sharp(await makeDetailedJpeg())
+      .withIccProfile('p3')
+      .jpeg()
+      .toBuffer();
+    const tagged = await sharp(await writeExifDate(original, june14)).metadata();
+    const icc = (await sharp(original).metadata()).icc;
+
+    expect(icc).toBeDefined();
+    expect(tagged.icc).toEqual(icc as Buffer);
+    expect(tagged.exif).toBeDefined();
   });
 
   test('rejects a buffer that is not an image', async () => {

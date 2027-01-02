@@ -8,9 +8,9 @@
  * @module ocr
  */
 
-import { parseDate } from 'chrono-node';
+import { parse } from 'chrono-node';
 import Tesseract from 'tesseract.js';
-import type { PhotoMetadata } from '@/shared/types';
+import type { DatePrecision, PhotoMetadata } from '@/shared/types';
 import { OcrError } from '../errors';
 import { logger } from '../logger';
 
@@ -19,6 +19,70 @@ import { logger } from '../logger';
  * from the aggregated text and word list.
  */
 const MIN_WORD_CONFIDENCE = 30;
+
+/**
+ * Reference dates for chrono-node. Two of them, so that a year taken from the
+ * reference date can be told from one that is in the text.
+ */
+const REFERENCE_DATES = [new Date(2000, 0, 1, 12), new Date(2010, 0, 1, 12)] as const;
+
+/** An abbreviated year: '87 (also with a typographic apostrophe or backtick). */
+const APOSTROPHE_YEAR = /(?<!\w)['\u2018\u2019`](\d{2})(?!\w)/g;
+
+/**
+ * Write '87 as 1987, which chrono-node does not read. A photo cannot be from
+ * the future, so the century is the latest one that does not put it there.
+ */
+const expandApostropheYears = (text: string): string =>
+  text.replace(APOSTROPHE_YEAR, (_, digits: string) => {
+    const year = 2000 + Number(digits);
+    return String(year > new Date().getFullYear() ? year - 100 : year);
+  });
+
+/**
+ * Find the first date in `text` whose year is written in the text.
+ *
+ * chrono-node completes partial expressions from a reference date: "June 14"
+ * gets the nearest year and "yesterday" a full date. Such a year says nothing
+ * about the photo, so those expressions are skipped. A missing day or month
+ * is reported through the precision instead, and set to the 1st / January.
+ * chrono-node does not parse a bare year ("1985", "Summer 1985").
+ */
+const findPhotoDate = (rawText: string): { date: Date; precision: DatePrecision } | undefined => {
+  const text = expandApostropheYears(rawText);
+  const [results, others] = REFERENCE_DATES.map((reference) => parse(text, reference));
+  const match = results?.find((result) =>
+    others?.some(
+      (other) =>
+        other.index === result.index && other.start.get('year') === result.start.get('year'),
+    ),
+  );
+  const start = match?.start;
+  const parsedYear = start?.get('year');
+  if (!start || parsedYear == null) {
+    return undefined;
+  }
+
+  // chrono-node reads 6/14/49 as 2049. A future year written in full is
+  // misread text, not a date.
+  let year = parsedYear;
+  if (year > new Date().getFullYear()) {
+    if (match.text.includes(String(year))) {
+      return undefined;
+    }
+    year -= 100;
+  }
+
+  if (!start.isCertain('month')) {
+    return { date: new Date(year, 0, 1, 12), precision: 'year' };
+  }
+  if (!start.isCertain('day')) {
+    return { date: new Date(year, (start.get('month') ?? 1) - 1, 1, 12), precision: 'month' };
+  }
+  const date = start.date();
+  date.setFullYear(year);
+  return { date, precision: 'day' };
+};
 
 /**
  * Extract text and date metadata from a photo image buffer.
@@ -30,7 +94,8 @@ const MIN_WORD_CONFIDENCE = 30;
  * hard failures (e.g., corrupt image that Tesseract cannot open).
  *
  * @param image - JPEG or PNG buffer to analyse
- * @returns Resolved PhotoMetadata with extractedText, extractedDate, confidence, words
+ * @returns Resolved PhotoMetadata with extractedText, extractedDate (and its
+ *   precision), confidence, words
  * @throws OcrError if Tesseract cannot process the image at all
  */
 export async function extractMetadata(image: Buffer): Promise<PhotoMetadata> {
@@ -66,11 +131,13 @@ export async function extractMetadata(image: Buffer): Promise<PhotoMetadata> {
       'OCR complete: text extracted',
     );
 
-    // Attempt date extraction via chrono-node
-    const extractedDate = parseDate(extractedText);
+    const photoDate = findPhotoDate(extractedText);
 
-    if (extractedDate) {
-      logger.info({ extractedDate }, 'OCR date extracted');
+    if (photoDate) {
+      logger.info(
+        { extractedDate: photoDate.date, precision: photoDate.precision },
+        'OCR date extracted',
+      );
     }
 
     const result: PhotoMetadata = {
@@ -78,8 +145,9 @@ export async function extractMetadata(image: Buffer): Promise<PhotoMetadata> {
       confidence: data.confidence / 100,
       words,
     };
-    if (extractedDate) {
-      result.extractedDate = extractedDate;
+    if (photoDate) {
+      result.extractedDate = photoDate.date;
+      result.extractedDatePrecision = photoDate.precision;
     }
     return result;
   } catch (error) {

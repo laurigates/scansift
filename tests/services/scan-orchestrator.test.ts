@@ -104,8 +104,8 @@ const { ScannerError, DetectionError, ProcessingError, StorageError } = await im
 
 const mockEnhancedBuffer = Buffer.from('mock-enhanced-image');
 
-// Real JPEGs for tests where a date is extracted: writing the EXIF date
-// decodes the image, which the placeholder buffer above cannot survive.
+// Real JPEGs for tests where a date is extracted: the EXIF date can only be
+// written to a JPEG, which the placeholder buffer above is not.
 const makeJpeg = (r: number) =>
   sharp({ create: { width: 16, height: 16, channels: 3, background: { r, g: 0, b: 0 } } })
     .jpeg()
@@ -633,7 +633,7 @@ describe('ScanOrchestrator', () => {
 
     test('maps OCR metadata to photo_date, extracted_text and confidence_score, preferring the back', async () => {
       const db = createDb(':memory:');
-      const backDate = new Date('1985-07-20T00:00:00.000Z');
+      const backDate = new Date(1985, 6, 20, 23, 30);
       // The enhancer stub returns one buffer per call, so tag each side to
       // let the OCR stub tell fronts from backs.
       let side: 'front' | 'back' = 'front';
@@ -652,7 +652,7 @@ describe('ScanOrchestrator', () => {
       const photoRows = db.select().from(photos).all();
       expect(photoRows).toHaveLength(2);
       for (const row of photoRows) {
-        expect(row.photoDate).toBe(backDate.toISOString());
+        expect(row.photoDate).toBe('1985-07-20');
         expect(row.extractedText).toBe('Summer 1985');
         expect(row.confidenceScore).toBeCloseTo(0.8);
       }
@@ -661,7 +661,7 @@ describe('ScanOrchestrator', () => {
 
     test('falls back to front OCR metadata when there is no back', async () => {
       const db = createDb(':memory:');
-      const frontDate = new Date('1990-01-02T00:00:00.000Z');
+      const frontDate = new Date(1990, 0, 2, 0, 30);
       enhancePhotoImpl = async () => ({ buffer: jpegA });
       const extractMetadata: OrchestratorDependencies['extractMetadata'] = async () => ({
         extractedText: 'Jan 1990',
@@ -674,7 +674,7 @@ describe('ScanOrchestrator', () => {
       await orchestrator.completeBatch();
 
       const [row] = db.select().from(photos).all();
-      expect(row?.photoDate).toBe(frontDate.toISOString());
+      expect(row?.photoDate).toBe('1990-01-02');
       expect(row?.extractedText).toBe('Jan 1990');
       expect(row?.confidenceScore).toBeCloseTo(0.6);
       await cleanup();
@@ -889,6 +889,44 @@ describe('ScanOrchestrator', () => {
       await cleanup();
     });
 
+    test('files a month-only date without a day in the name, sidecar and database', async () => {
+      const db = createDb(':memory:');
+      enhancePhotoImpl = async () => ({ buffer: jpegA });
+      const extractMetadata: OrchestratorDependencies['extractMetadata'] = async () => ({
+        extractedText: 'August 1985',
+        extractedDate: new Date(1985, 7, 1, 12),
+        extractedDatePrecision: 'month',
+        confidence: 0.9,
+        words: [],
+      });
+      const { orchestrator, tmp, cleanup } = await makeOrchestrator({
+        deps: { db, extractMetadata },
+      });
+
+      await orchestrator.startFrontScan();
+      await orchestrator.completeBatch();
+
+      const dir = join('1985', '08');
+      expect(await listProcessed(tmp)).toEqual(
+        [
+          '1985-08_001.json',
+          '1985-08_001_front.jpg',
+          '1985-08_002.json',
+          '1985-08_002_front.jpg',
+        ].map((name) => join(dir, name)),
+      );
+      const sidecar = JSON.parse(
+        await readFile(join(tmp, 'processed', dir, '1985-08_001.json'), 'utf8'),
+      );
+      expect(sidecar).toMatchObject({ photoDate: '1985-08', photoDatePrecision: 'month' });
+      // EXIF needs a full date: the 1st of the month.
+      const exif = (await sharp(join(tmp, 'processed', dir, '1985-08_001_front.jpg')).metadata())
+        .exif;
+      expect(exif?.toString('latin1')).toContain('1985:08:01 12:00:00');
+      expect(db.select().from(photos).all()[0]?.photoDate).toBe('1985-08');
+      await cleanup();
+    });
+
     test('continues the unknown sequence across batches', async () => {
       const { orchestrator, tmp, cleanup } = await makeOrchestrator();
       await orchestrator.startFrontScan();
@@ -957,6 +995,36 @@ describe('ScanOrchestrator', () => {
       expect((await read('unknown_001_back.png')).equals(pngOf('3'))).toBe(true);
       expect((await read('unknown_002_back.png')).equals(pngOf('4'))).toBe(true);
       expect((await read('unknown_001_front.jpg')).equals(mockEnhancedBuffer)).toBe(true);
+      await cleanup();
+    });
+
+    test('dates the PNG in EXIF and lists it in the sidecar', async () => {
+      const png = await sharp(jpegA).png().toBuffer();
+      enhancePhotoImpl = async () => ({ buffer: jpegA, archivalBuffer: png });
+      const extractMetadata: OrchestratorDependencies['extractMetadata'] = async () => ({
+        extractedDate: new Date(1987, 5, 14, 12),
+        extractedDatePrecision: 'day',
+        confidence: 0.9,
+        words: [],
+      });
+      const { orchestrator, tmp, cleanup } = await makeOrchestrator({
+        archivalPng: true,
+        deps: { extractMetadata },
+      });
+
+      await orchestrator.startFrontScan();
+      await orchestrator.startBackScan();
+      await orchestrator.completeBatch();
+
+      const dir = join(tmp, 'processed', '1987', '06');
+      const sidecar = JSON.parse(await readFile(join(dir, '1987-06-14_001.json'), 'utf8'));
+      expect(sidecar.frontArchival).toBe('1987-06-14_001_front.png');
+      expect(sidecar.backArchival).toBe('1987-06-14_001_back.png');
+      for (const name of [sidecar.frontArchival, sidecar.backArchival]) {
+        const metadata = await sharp(join(dir, name)).metadata();
+        expect(metadata.format).toBe('png');
+        expect(metadata.exif?.toString('latin1')).toContain('1987:06:14 12:00:00');
+      }
       await cleanup();
     });
 

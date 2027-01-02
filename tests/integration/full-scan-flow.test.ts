@@ -13,10 +13,11 @@
  */
 
 import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import sharp from 'sharp';
 import { io as ioClient, type Socket } from 'socket.io-client';
 import type { DetectedPhoto, GridPosition, PhotoMetadata } from '../../src/shared/types';
 import { type FakeScanner, startFakeScanner } from './fake-escl-server';
@@ -92,6 +93,7 @@ mock.module('../../src/server/processing/ocr', () => ({
 
 // Import AFTER mock.module so the orchestrator picks up the stubs.
 const { createApp } = await import('../../src/server/index');
+const { ScanOrchestrator } = await import('../../src/server/services/scan-orchestrator');
 
 type App = Awaited<ReturnType<typeof createApp>>;
 
@@ -161,6 +163,9 @@ afterEach(async () => {
     stateSequence: ['Processing', 'Idle'],
     failNthDocumentDownload: null,
     failJobCreation: false,
+    documentFormats: ['image/jpeg', 'image/png'],
+    refusedFormats: [],
+    failCapabilities: false,
   });
 });
 
@@ -331,4 +336,65 @@ describe('full scan flow integration', () => {
     const firstRes = await first;
     expect(firstRes.status).toBe(200);
   }, 15000);
+});
+
+describe('scan format with PNG archival', () => {
+  /** Front scan through the real eSCL client; returns what was asked for and stored. */
+  const scanFront = async (archivalPng: boolean) => {
+    fakeScanner.resetCounters();
+    const orchestrator = new ScanOrchestrator({ outputDirectory: outputDir, archivalPng });
+    // The routes always name a format, so pass one here as well.
+    const { rawImagePath } = await orchestrator.startFrontScan({
+      resolution: 300,
+      colorMode: 'RGB24',
+      format: 'image/jpeg',
+    });
+    const raw = await sharp(await readFile(rawImagePath)).metadata();
+    return {
+      requested: fakeScanner.requestedFormats(),
+      extension: rawImagePath.slice(rawImagePath.lastIndexOf('.')),
+      stored: raw.format,
+    };
+  };
+
+  test('asks for PNG when the scanner lists it, and stores the raw scan as .png', async () => {
+    expect(await scanFront(true)).toEqual({
+      requested: ['image/png'],
+      extension: '.png',
+      stored: 'png',
+    });
+  }, 10000);
+
+  test('stays with JPEG when archival is off', async () => {
+    expect(await scanFront(false)).toEqual({
+      requested: ['image/jpeg'],
+      extension: '.jpg',
+      stored: 'jpeg',
+    });
+  }, 10000);
+
+  test.each([
+    ['lists no lossless format', { documentFormats: ['image/jpeg', 'application/pdf'] }],
+    ['does not return its capabilities', { failCapabilities: true }],
+  ])(
+    'falls back to JPEG when the scanner %s',
+    async (_case, config) => {
+      fakeScanner.configure(config);
+      expect(await scanFront(true)).toEqual({
+        requested: ['image/jpeg'],
+        extension: '.jpg',
+        stored: 'jpeg',
+      });
+    },
+    10000,
+  );
+
+  test('falls back to JPEG when the scanner lists PNG but refuses the job', async () => {
+    fakeScanner.configure({ refusedFormats: ['image/png'] });
+    expect(await scanFront(true)).toEqual({
+      requested: ['image/png', 'image/jpeg'],
+      extension: '.jpg',
+      stored: 'jpeg',
+    });
+  }, 10000);
 });

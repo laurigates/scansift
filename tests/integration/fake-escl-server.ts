@@ -8,7 +8,8 @@
  *   GET  /eSCL/ScannerCapabilities  → capabilities XML
  *   GET  /eSCL/ScannerStatus        → status XML (configurable state sequence)
  *   POST /eSCL/ScanJobs             → 201 with Location: /eSCL/ScanJobs/{id}
- *   GET  /eSCL/ScanJobs/{id}/NextDocument → real JPEG bytes (configurable failure)
+ *   GET  /eSCL/ScanJobs/{id}/NextDocument → real JPEG or PNG bytes, as the job
+ *                                     asked for (configurable failure)
  *
  * No external dependencies — only Node's `http` and `sharp` (already in deps).
  */
@@ -44,9 +45,17 @@ export interface FakeScannerConfig {
    * If true, POST /eSCL/ScanJobs returns 503 instead of 201.
    */
   failJobCreation: boolean;
+  /** Formats listed in the capabilities document. */
+  documentFormats: string[];
+  /** Formats for which POST /eSCL/ScanJobs returns 409, listed or not. */
+  refusedFormats: string[];
+  /** If true, GET /eSCL/ScannerCapabilities returns 503. */
+  failCapabilities: boolean;
 }
 
-const CAPABILITIES_XML = `<?xml version="1.0" encoding="UTF-8"?>
+const buildCapabilitiesXml = (
+  documentFormats: string[],
+): string => `<?xml version="1.0" encoding="UTF-8"?>
 <scan:ScannerCapabilities xmlns:scan="http://schemas.hp.com/imaging/escl/2011/05/03" xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm">
   <pwg:Version>2.63</pwg:Version>
   <pwg:MakeAndModel>Fake eSCL Scanner</pwg:MakeAndModel>
@@ -64,8 +73,7 @@ const CAPABILITIES_XML = `<?xml version="1.0" encoding="UTF-8"?>
             <scan:ColorMode>Grayscale8</scan:ColorMode>
           </scan:ColorModes>
           <scan:DocumentFormats>
-            <pwg:DocumentFormat>image/jpeg</pwg:DocumentFormat>
-            <pwg:DocumentFormat>image/png</pwg:DocumentFormat>
+            ${documentFormats.map((f) => `<pwg:DocumentFormat>${f}</pwg:DocumentFormat>`).join('')}
           </scan:DocumentFormats>
           <scan:SupportedResolutions>
             <scan:DiscreteResolutions>
@@ -93,11 +101,11 @@ const buildStatusXml = (state: ScannerStateValue): string =>
 </scan:ScannerStatus>`;
 
 /**
- * Build a 4-photo composite JPEG that the photo detector can split into
+ * Build a 4-photo composite image that the photo detector can split into
  * four distinct regions. Uses 300 DPI minimum (2 inches = 600 px) so each
  * tile is comfortably above the minimum photo size.
  */
-const build4PhotoJpeg = async (): Promise<Buffer> => {
+const build4PhotoImage = async (format: 'jpeg' | 'png'): Promise<Buffer> => {
   // Total: 1800 x 1800 (6" x 6" at 300 DPI), four ~700px tiles with gaps.
   // White background, distinct colored tiles so the detector finds 4 regions.
   const tile = async (r: number, g: number, b: number): Promise<Buffer> =>
@@ -119,22 +127,20 @@ const build4PhotoJpeg = async (): Promise<Buffer> => {
     tile(220, 200, 60),
   ]);
 
-  return sharp({
+  const composite = sharp({
     create: {
       width: 1800,
       height: 1800,
       channels: 3,
       background: { r: 255, g: 255, b: 255 },
     },
-  })
-    .composite([
-      { input: tl, top: 50, left: 50 },
-      { input: tr, top: 50, left: 1050 },
-      { input: bl, top: 1050, left: 50 },
-      { input: br, top: 1050, left: 1050 },
-    ])
-    .jpeg({ quality: 90 })
-    .toBuffer();
+  }).composite([
+    { input: tl, top: 50, left: 50 },
+    { input: tr, top: 50, left: 1050 },
+    { input: bl, top: 1050, left: 50 },
+    { input: br, top: 1050, left: 1050 },
+  ]);
+  return (format === 'png' ? composite.png() : composite.jpeg({ quality: 90 })).toBuffer();
 };
 
 export interface FakeScanner {
@@ -149,6 +155,8 @@ export interface FakeScanner {
   resetCounters(): void;
   /** Total /eSCL/ScanJobs POSTs received. */
   jobCreations(): number;
+  /** Document format of every scan job asked for, refused ones included. */
+  requestedFormats(): string[];
   /** Total /NextDocument GETs received. */
   documentDownloads(): number;
   stop(): Promise<void>;
@@ -160,6 +168,9 @@ const DEFAULT_CONFIG: FakeScannerConfig = {
   stateSequence: ['Processing', 'Idle'],
   failNthDocumentDownload: null,
   failJobCreation: false,
+  documentFormats: ['image/jpeg', 'image/png'],
+  refusedFormats: [],
+  failCapabilities: false,
 };
 
 /**
@@ -173,7 +184,10 @@ export const startFakeScanner = async (
   let jobCount = 0;
   let documentCount = 0;
 
-  const jpegPromise = build4PhotoJpeg();
+  let requestedFormats: string[] = [];
+
+  const jpegPromise = build4PhotoImage('jpeg');
+  const pngPromise = build4PhotoImage('png');
 
   const server: Server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     const url = req.url ?? '/';
@@ -182,8 +196,8 @@ export const startFakeScanner = async (
     try {
       // GET /eSCL/ScannerCapabilities
       if (method === 'GET' && url === '/eSCL/ScannerCapabilities') {
-        res.writeHead(200, { 'Content-Type': 'text/xml' });
-        res.end(CAPABILITIES_XML);
+        res.writeHead(config.failCapabilities ? 503 : 200, { 'Content-Type': 'text/xml' });
+        res.end(config.failCapabilities ? '' : buildCapabilitiesXml(config.documentFormats));
         return;
       }
 
@@ -197,13 +211,22 @@ export const startFakeScanner = async (
         return;
       }
 
-      // POST /eSCL/ScanJobs — drain body, then reply 201 with Location.
+      // POST /eSCL/ScanJobs — read the requested format, then reply 201 with Location.
       // Each new job restarts the status state sequence so consecutive scans
       // re-observe Processing → Idle.
       if (method === 'POST' && url === '/eSCL/ScanJobs') {
-        // Drain the request body even though we don't inspect it.
-        req.on('data', () => {});
+        let body = '';
+        req.on('data', (chunk) => {
+          body += chunk;
+        });
         req.on('end', () => {
+          const format = /<scan:DocumentFormatExt>([^<]+)</.exec(body)?.[1] ?? 'image/jpeg';
+          requestedFormats.push(format);
+          if (config.refusedFormats.includes(format)) {
+            res.writeHead(409, { 'Content-Type': 'text/plain' });
+            res.end('Conflict');
+            return;
+          }
           if (config.failJobCreation) {
             res.writeHead(503, { 'Content-Type': 'text/plain' });
             res.end('Scanner busy');
@@ -235,12 +258,10 @@ export const startFakeScanner = async (
           res.end('Simulated scanner failure');
           return;
         }
-        const jpeg = await jpegPromise;
-        res.writeHead(200, {
-          'Content-Type': 'image/jpeg',
-          'Content-Length': String(jpeg.length),
-        });
-        res.end(jpeg);
+        const format = requestedFormats.at(-1) ?? 'image/jpeg';
+        const image = await (format === 'image/png' ? pngPromise : jpegPromise);
+        res.writeHead(200, { 'Content-Type': format, 'Content-Length': String(image.length) });
+        res.end(image);
         return;
       }
 
@@ -277,9 +298,13 @@ export const startFakeScanner = async (
       stateCallCount = 0;
       documentCount = 0;
       jobCount = 0;
+      requestedFormats = [];
     },
     jobCreations() {
       return jobCount;
+    },
+    requestedFormats() {
+      return [...requestedFormats];
     },
     documentDownloads() {
       return documentCount;

@@ -204,6 +204,63 @@ describe('extractMetadata — date extraction', () => {
     expect((result.extractedDate as Date).getFullYear()).toBe(1985);
   });
 
+  test.each([
+    ['June 14 1987', new Date(1987, 5, 14), 'day'],
+    ['6/14/87', new Date(1987, 5, 14), 'day'],
+    ['August 1985', new Date(1985, 7, 1), 'month'],
+    ['08/1985', new Date(1985, 7, 1), 'month'],
+    ['Aug 85', new Date(1985, 7, 1), 'month'],
+    ['June-August 1985', new Date(1985, 5, 1), 'month'],
+    ['June 14-16 1987', new Date(1987, 5, 14), 'day'],
+    ["June 14 '87", new Date(1987, 5, 14), 'day'],
+    ["June 14, '87", new Date(1987, 5, 14), 'day'],
+    ['Aug \u201985', new Date(1985, 7, 1), 'month'],
+    ["Xmas Dec '05", new Date(2005, 11, 1), 'month'],
+    ['6/14/49', new Date(1949, 5, 14), 'day'],
+    ['6/14/05', new Date(2005, 5, 14), 'day'],
+  ] as const)('reads "%s" with the precision it was written in', async (text, day, precision) => {
+    setMockText(text);
+
+    const result = await extractMetadata(blankImageBuffer);
+
+    expect(result.extractedDate?.toDateString()).toBe(day.toDateString());
+    expect(result.extractedDatePrecision).toBe(precision);
+  });
+
+  test.each([
+    'June 14',
+    'May',
+    '6/14',
+    'Monday',
+    '10:30',
+    'today',
+    'yesterday',
+    '2 years ago',
+    'this year',
+    'June 14 2087',
+  ])('finds no date in "%s", which has no usable year', async (text) => {
+    setMockText(text);
+
+    const result = await extractMetadata(blankImageBuffer);
+
+    expect(result.extractedText).toBe(text);
+    expect(result.extractedDate).toBeUndefined();
+    expect(result.extractedDatePrecision).toBeUndefined();
+  });
+
+  test.each(['1985', 'Summer 1985'])('finds no date in the bare year "%s"', async (text) => {
+    setMockText(text);
+    expect((await extractMetadata(blankImageBuffer)).extractedDate).toBeUndefined();
+  });
+
+  test('skips an expression without a year and takes the date after it', async () => {
+    setMockText('Monday 10:30\nJune 14 1987');
+
+    const result = await extractMetadata(blankImageBuffer);
+
+    expect(result.extractedDate?.toDateString()).toBe(new Date(1987, 5, 14).toDateString());
+  });
+
   test('leaves extractedDate undefined for non-date holiday phrases', async () => {
     // chrono-node does not recognise "Christmas" or season names as dates by
     // default. Verify the pipeline degrades gracefully — no extractedDate field.

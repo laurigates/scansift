@@ -121,15 +121,15 @@ Any stage -> ERROR -> retry or skip
 | ID | Requirement | Status |
 |----|-------------|--------|
 | FR-6.1 | OCR photo backs with Tesseract.js | ✅ Implemented — `extractMetadata` (`src/server/processing/ocr.ts`) runs on fronts and backs when a batch completes |
-| FR-6.2 | Parse date patterns (MM/DD/YYYY, Month Year, etc.) | ✅ Implemented — `chrono-node`; the back's date wins over the front's |
-| FR-6.3 | Write extracted date to EXIF tags and sidecar JSON | ✅ Implemented — EXIF `DateTimeOriginal`/`DateTime` and sidecar `photoDate` (`src/server/processing/organizer.ts`) |
+| FR-6.2 | Parse date patterns (MM/DD/YYYY, Month Year, etc.) | ✅ Implemented — `chrono-node`; the back's date wins over the front's; expressions without a written year are ignored |
+| FR-6.3 | Write extracted date to EXIF tags and sidecar JSON | ✅ Implemented — EXIF `DateTimeOriginal`/`DateTime` and sidecar `photoDate`/`photoDatePrecision` (`src/server/processing/organizer.ts`) |
 | FR-6.4 | Preserve all extracted text even when no date is found | ✅ Implemented — `extractedText` in the sidecar JSON (`organizer.ts`) |
 
 ### FR-7: File Organization
 
 | ID | Requirement | Status |
 |----|-------------|--------|
-| FR-7.1 | Output structure: `processed/YYYY/MM/YYYY-MM-DD_NNN_front.jpg` | ✅ Implemented — `NNN` is per date and continues across batches |
+| FR-7.1 | Output structure: `processed/YYYY/MM/YYYY-MM-DD_NNN_front.jpg` | ✅ Implemented — `NNN` is per date and continues across batches; a month-only date gives `YYYY/MM/YYYY-MM_NNN_front.jpg` |
 | FR-7.2 | Undated photos land in `processed/unknown/` | ✅ Implemented — named `unknown_NNN_{front\|back}.jpg` |
 | FR-7.3 | Sidecar JSON per photo with all metadata | ✅ Implemented — one `.json` per front/back pair |
 | FR-7.4 | SQLite database indexes all scanned photos (Drizzle ORM) | ✅ Implemented — `ScanOrchestrator.completeBatch()` writes `batches`, `photos` and `pairs` rows (`src/server/db/schema.ts`) |
@@ -239,14 +239,23 @@ requirements still need implementation work.
   `src/server/processing/cropper.ts`, which the orchestrator calls for every
   detected photo, extracts the raw detected bounds with no inset/outset margin.
 - **`originals/` path drift (FR-5.5).** Raw scans are saved to
-  `{outputDirectory}/raw/{scanId}-{front|back}.jpg`, not `originals/`. The
-  intent (preserve unprocessed scan) is met; only the directory name differs.
-- **PNG archival (FR-5.4) is opt-in and lossless from the enhancement stage
-  only.** With `ARCHIVE_PNG=true` each photo also gets a `.png` under the same
-  base name, encoded from the enhanced image before JPEG compression. The
-  scanner source is still fetched as JPEG, so the PNG does not undo the
-  scanner's compression. The PNG carries no EXIF date and is not listed in the
-  sidecar. JPEG quality is `95` (mozjpeg), not the `92` originally specified —
+  `{outputDirectory}/raw/{scanId}-{front|back}.jpg` (`.png` for a PNG scan),
+  not `originals/`. The intent (preserve unprocessed scan) is met; only the
+  directory name differs.
+- **Partial photo dates (FR-6.2, FR-6.3).** chrono-node does not parse a bare
+  year ("Summer 1985"), so such photos count as undated. A two-digit year that
+  would lie in the future is read as 19YY. EXIF needs a full date, so a
+  month-only date ("August 1985") is written there as the 1st of the month at
+  12:00:00. The sidecar has the date as written (`photoDate: "1985-08"`) and its
+  `photoDatePrecision`.
+- **PNG archival (FR-5.4) is opt-in, and lossless only if the scanner delivers
+  PNG.** With `ARCHIVE_PNG=true` each photo also gets a `.png` under the same
+  base name, encoded from the enhanced image before JPEG compression. The scan
+  is then requested as PNG if the scanner's capabilities list it, else as JPEG.
+  This has been run against the fake eSCL server only, not a real scanner. The
+  PNG carries the same EXIF date as the JPEG and is listed in the sidecar
+  (`frontArchival`, `backArchival`), not in the database. JPEG quality is `95`
+  (mozjpeg), not the `92` originally specified —
   this PRD has been updated to match reality.
 - **`scan:cancel` has no client caller.** The server handler cancels the eSCL
   job and returns the orchestrator to `idle`, but the client has no cancel
