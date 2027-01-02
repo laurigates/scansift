@@ -45,6 +45,8 @@ export const photos = sqliteTable('photos', {
   originalFrontPath: text('original_front_path').notNull(),
   originalBackPath: text('original_back_path'),
   scanDate: text('scan_date').notNull(),
+  // Local calendar date as far as it is known: YYYY-MM-DD, YYYY-MM or YYYY.
+  // Rows written by 0.3.2 and earlier hold a full ISO-8601 UTC timestamp.
   photoDate: text('photo_date'),
   extractedText: text('extracted_text'),
   // GridPosition: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'

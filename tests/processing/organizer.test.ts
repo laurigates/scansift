@@ -8,6 +8,7 @@ import {
   buildSidecar,
   nextSequence,
   resolvePhotoDate,
+  resolvePhotoDatePrecision,
   writeExifDate,
 } from '../../src/server/processing/organizer';
 import type { CroppedPhoto, PhotoMetadata, PhotoPair } from '../../src/shared/types';
@@ -65,7 +66,33 @@ describe('resolvePhotoDate', () => {
   });
 });
 
+describe('resolvePhotoDatePrecision', () => {
+  test('belongs to the side the date came from', () => {
+    const month = {
+      confidence: 0.5,
+      extractedDate: june14,
+      extractedDatePrecision: 'month',
+    } as const;
+    const day = { confidence: 0.5, extractedDate: march3, extractedDatePrecision: 'day' } as const;
+    expect(resolvePhotoDatePrecision(pairOf(day, month))).toBe('month');
+    expect(resolvePhotoDatePrecision(pairOf(month, day))).toBe('day');
+    expect(resolvePhotoDatePrecision(pairOf(month, { confidence: 0.5 }))).toBe('month');
+  });
+});
+
 describe('buildOutputPaths', () => {
+  test('a month-only date has no day in the name', () => {
+    const paths = buildOutputPaths('/out', new Date(1985, 7, 1, 12), 1, 'month');
+    const base = join('/out', 'processed', '1985', '08', '1985-08_001');
+    expect(paths.frontPath).toBe(`${base}_front.jpg`);
+    expect(paths.sidecarPath).toBe(`${base}.json`);
+  });
+
+  test('a year-only date has no month in the name or directory', () => {
+    const paths = buildOutputPaths('/out', new Date(1985, 0, 1, 12), 1, 'year');
+    expect(paths.frontPath).toBe(join('/out', 'processed', '1985', '1985_001_front.jpg'));
+  });
+
   test('dated photos go to processed/YYYY/MM with a YYYY-MM-DD_NNN base name', () => {
     const paths = buildOutputPaths('/out', june14, 1);
     expect(paths.directory).toBe(join('/out', 'processed', '1987', '06'));
@@ -153,6 +180,14 @@ describe('nextSequence', () => {
     expect(await nextSequence(dir, 'unknown')).toBe(1);
   });
 
+  test('keeps month-only and full dates of the same month apart', async () => {
+    await writeFile(join(dir, '1985-08-01_007_front.jpg'), '');
+    expect(await nextSequence(dir, '1985-08')).toBe(1);
+    await writeFile(join(dir, '1985-08_003_front.jpg'), '');
+    expect(await nextSequence(dir, '1985-08')).toBe(4);
+    expect(await nextSequence(dir, '1985-08-01')).toBe(8);
+  });
+
   test('propagates errors other than a missing directory', async () => {
     const file = join(dir, 'a-file');
     await writeFile(file, '');
@@ -182,18 +217,35 @@ describe('buildSidecar', () => {
       gridPosition: 'top-left',
       scanDate: '2026-11-13T10:00:00.000Z',
       photoDate: '1987-06-14',
+      photoDatePrecision: 'day',
       front: '1987-06-14_001_front.jpg',
       back: '1987-06-14_001_back.jpg',
       ocr: {
         front: { extractedText: null, extractedDate: null, confidence: 0.3, words: [] },
         back: {
           extractedText: 'June 14 1987',
-          extractedDate: june14.toISOString(),
+          extractedDate: '1987-06-14',
           confidence: 0.8,
           words: [{ text: 'June', confidence: 0.9 }],
         },
       },
     });
+  });
+
+  test('records a month-only date without a day', () => {
+    const date = new Date(1985, 7, 1, 12);
+    const pair = pairOf(undefined, {
+      extractedText: 'August 1985',
+      extractedDate: date,
+      extractedDatePrecision: 'month',
+      confidence: 0.8,
+    });
+    const paths = buildOutputPaths('/out', date, 1, 'month');
+    const sidecar = buildSidecar(pair, paths, 'batch-1', scanTimestamp);
+
+    expect(sidecar.photoDate).toBe('1985-08');
+    expect(sidecar.photoDatePrecision).toBe('month');
+    expect(sidecar.ocr.back?.extractedDate).toBe('1985-08');
   });
 
   test('keeps extracted text when no date was found', () => {
@@ -206,6 +258,7 @@ describe('buildSidecar', () => {
     );
 
     expect(sidecar.photoDate).toBeNull();
+    expect(sidecar.photoDatePrecision).toBeNull();
     expect(sidecar.front).toBe('unknown_002_front.jpg');
     expect(sidecar.ocr.back?.extractedText).toBe('Grandma and Bob');
     expect(sidecar.ocr.back?.words).toEqual([]);

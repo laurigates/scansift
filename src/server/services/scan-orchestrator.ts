@@ -40,11 +40,13 @@ import { extractMetadata as defaultExtractMetadata } from '../processing/ocr';
 import {
   buildOutputPaths,
   buildSidecar,
+  formatPhotoDate,
   nextSequence,
   outputDirectoryFor,
   outputPrefix,
   PROCESSED_DIR,
   resolvePhotoDate,
+  resolvePhotoDatePrecision,
   writeExifDate,
 } from '../processing/organizer';
 import { pairPhotos } from '../processing/pairing';
@@ -848,7 +850,7 @@ export class ScanOrchestrator extends EventEmitter {
             : frontMeta?.extractedText
               ? frontMeta
               : undefined;
-          const photoDate = backMeta?.extractedDate ?? frontMeta?.extractedDate;
+          const photoDate = resolvePhotoDate(pair);
 
           const photoRow = tx
             .insert(photos)
@@ -859,7 +861,9 @@ export class ScanOrchestrator extends EventEmitter {
               originalFrontPath: front.rawImagePath,
               originalBackPath: pair.back && back ? back.rawImagePath : null,
               scanDate,
-              photoDate: photoDate?.toISOString() ?? null,
+              photoDate: photoDate
+                ? formatPhotoDate(photoDate, resolvePhotoDatePrecision(pair))
+                : null,
               extractedText: textMeta?.extractedText ?? null,
               gridPosition: pair.position,
               // OCR confidence of the side the text came from; without OCR
@@ -883,8 +887,9 @@ export class ScanOrchestrator extends EventEmitter {
 
   /**
    * Save a photo pair and its sidecar JSON to the date-based layout:
-   * processed/YYYY/MM/YYYY-MM-DD_NNN_{front|back}.jpg, or processed/unknown/
-   * when no date was extracted. The extracted date is written to EXIF.
+   * processed/YYYY/MM/YYYY-MM-DD_NNN_{front|back}.jpg, without the parts of
+   * the date that are not known, or processed/unknown/ when no date was
+   * extracted. The extracted date is written to EXIF.
    * A side that carries an archival PNG gets it written under the same base
    * name with a .png extension; the PNG gets no EXIF date.
    */
@@ -895,11 +900,12 @@ export class ScanOrchestrator extends EventEmitter {
   ): Promise<SavedPairPaths> {
     try {
       const photoDate = resolvePhotoDate(pair);
-      const directory = outputDirectoryFor(this.outputDirectory, photoDate);
+      const precision = resolvePhotoDatePrecision(pair);
+      const directory = outputDirectoryFor(this.outputDirectory, photoDate, precision);
       await mkdir(directory, { recursive: true });
 
-      const sequence = await nextSequence(directory, outputPrefix(photoDate));
-      const paths = buildOutputPaths(this.outputDirectory, photoDate, sequence);
+      const sequence = await nextSequence(directory, outputPrefix(photoDate, precision));
+      const paths = buildOutputPaths(this.outputDirectory, photoDate, sequence, precision);
       const withDate = (image: Buffer): Promise<Buffer> | Buffer =>
         photoDate ? writeExifDate(image, photoDate) : image;
 

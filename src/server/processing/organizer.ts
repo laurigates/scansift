@@ -11,7 +11,7 @@
 
 import { readdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import type { GridPosition, PhotoMetadata, PhotoPair } from '@/shared/types';
+import type { DatePrecision, GridPosition, PhotoMetadata, PhotoPair } from '@/shared/types';
 
 /** Directory under the output root that holds the organized photos. */
 export const PROCESSED_DIR = 'processed';
@@ -38,6 +38,7 @@ export interface OutputPaths {
  */
 export interface SidecarOcr {
   extractedText: string | null;
+  /** Same format as `Sidecar.photoDate`. */
   extractedDate: string | null;
   confidence: number;
   words: Array<{ text: string; confidence: number }>;
@@ -51,8 +52,13 @@ export interface Sidecar {
   gridPosition: GridPosition;
   /** ISO-8601 timestamp of the front scan. */
   scanDate: string;
-  /** Local calendar day (YYYY-MM-DD) the photo was dated to, or null. */
+  /**
+   * Local calendar date the photo was dated to, as far as it is known:
+   * YYYY-MM-DD, YYYY-MM or YYYY. Null for an undated photo.
+   */
   photoDate: string | null;
+  /** Precision of `photoDate`, or null for an undated photo. */
+  photoDatePrecision: DatePrecision | null;
   /** File name of the front image, relative to the sidecar. */
   front: string;
   /** File name of the back image, or null for a front-only pair. */
@@ -62,49 +68,81 @@ export interface Sidecar {
 
 const pad = (value: number, width: number): string => String(value).padStart(width, '0');
 
-/**
- * Format a date as YYYY-MM-DD from its local calendar fields. chrono-node
- * returns local-time dates, so toISOString() could shift the day across the
- * UTC boundary.
- */
-const formatLocalDay = (date: Date): string =>
-  `${pad(date.getFullYear(), 4)}-${pad(date.getMonth() + 1, 2)}-${pad(date.getDate(), 2)}`;
+/** Number of date fields (year, month, day) known at each precision. */
+const KNOWN_FIELDS: Record<DatePrecision, number> = { year: 1, month: 2, day: 3 };
 
 /**
- * The date a pair is organized under. Dates are normally written on the
- * back, so back OCR wins over front.
+ * The known parts of a date: year, month and day, zero-padded. They come from
+ * the local calendar fields. chrono-node returns local-time dates, so
+ * toISOString() could shift the day across the UTC boundary.
+ */
+const knownDateParts = (date: Date, precision: DatePrecision): string[] =>
+  [pad(date.getFullYear(), 4), pad(date.getMonth() + 1, 2), pad(date.getDate(), 2)].slice(
+    0,
+    KNOWN_FIELDS[precision],
+  );
+
+/**
+ * Format a date as YYYY-MM-DD, YYYY-MM or YYYY, depending on its precision.
+ */
+export const formatPhotoDate = (date: Date, precision: DatePrecision = 'day'): string =>
+  knownDateParts(date, precision).join('-');
+
+/**
+ * OCR output of the side a pair is dated by. Dates are normally written on
+ * the back, so back OCR wins over front.
+ */
+const datedSide = (pair: PhotoPair): PhotoMetadata | undefined =>
+  pair.back?.metadata?.extractedDate ? pair.back.metadata : pair.front.metadata;
+
+/**
+ * The date a pair is organized under.
  */
 export const resolvePhotoDate = (pair: PhotoPair): Date | undefined =>
-  pair.back?.metadata?.extractedDate ?? pair.front.metadata?.extractedDate;
+  datedSide(pair)?.extractedDate;
+
+/**
+ * Precision of the date returned by resolvePhotoDate.
+ */
+export const resolvePhotoDatePrecision = (pair: PhotoPair): DatePrecision =>
+  datedSide(pair)?.extractedDatePrecision ?? 'day';
 
 /**
  * File name prefix shared by every file of a photo dated to `date`
- * (YYYY-MM-DD), or the undated prefix.
+ * (YYYY-MM-DD, or shorter for a lower precision), or the undated prefix.
  */
-export const outputPrefix = (date: Date | undefined): string =>
-  date ? formatLocalDay(date) : UNKNOWN_NAME;
+export const outputPrefix = (date: Date | undefined, precision: DatePrecision = 'day'): string =>
+  date ? formatPhotoDate(date, precision) : UNKNOWN_NAME;
 
 /**
- * Directory a photo dated to `date` is written to.
+ * Directory a photo dated to `date` is written to: YYYY/MM, or YYYY when only
+ * the year is known.
  */
-export const outputDirectoryFor = (root: string, date: Date | undefined): string =>
+export const outputDirectoryFor = (
+  root: string,
+  date: Date | undefined,
+  precision: DatePrecision = 'day',
+): string =>
   date
-    ? join(root, PROCESSED_DIR, pad(date.getFullYear(), 4), pad(date.getMonth() + 1, 2))
+    ? join(root, PROCESSED_DIR, ...knownDateParts(date, precision).slice(0, 2))
     : join(root, PROCESSED_DIR, UNKNOWN_NAME);
 
 /**
  * Build the output paths for one photo pair.
  *
- * Dated:   {root}/processed/YYYY/MM/YYYY-MM-DD_NNN_front.jpg
- * Undated: {root}/processed/unknown/unknown_NNN_front.jpg
+ * Dated:      {root}/processed/YYYY/MM/YYYY-MM-DD_NNN_front.jpg
+ * Month only: {root}/processed/YYYY/MM/YYYY-MM_NNN_front.jpg
+ * Year only:  {root}/processed/YYYY/YYYY_NNN_front.jpg
+ * Undated:    {root}/processed/unknown/unknown_NNN_front.jpg
  */
 export const buildOutputPaths = (
   root: string,
   date: Date | undefined,
   sequence: number,
+  precision: DatePrecision = 'day',
 ): OutputPaths => {
-  const directory = outputDirectoryFor(root, date);
-  const base = `${outputPrefix(date)}_${pad(sequence, 3)}`;
+  const directory = outputDirectoryFor(root, date, precision);
+  const base = `${outputPrefix(date, precision)}_${pad(sequence, 3)}`;
   return {
     directory,
     frontPath: join(directory, `${base}_front.jpg`),
@@ -148,7 +186,9 @@ const toSidecarOcr = (metadata: PhotoMetadata | undefined): SidecarOcr | null =>
   metadata
     ? {
         extractedText: metadata.extractedText ?? null,
-        extractedDate: metadata.extractedDate?.toISOString() ?? null,
+        extractedDate: metadata.extractedDate
+          ? formatPhotoDate(metadata.extractedDate, metadata.extractedDatePrecision)
+          : null,
         confidence: metadata.confidence,
         words: metadata.words ?? [],
       }
@@ -165,11 +205,13 @@ export const buildSidecar = (
   scanTimestamp: Date,
 ): Sidecar => {
   const photoDate = resolvePhotoDate(pair);
+  const precision = resolvePhotoDatePrecision(pair);
   return {
     batchId,
     gridPosition: pair.position,
     scanDate: scanTimestamp.toISOString(),
-    photoDate: photoDate ? formatLocalDay(photoDate) : null,
+    photoDate: photoDate ? formatPhotoDate(photoDate, precision) : null,
+    photoDatePrecision: photoDate ? precision : null,
     front: basename(paths.frontPath),
     back: pair.back ? basename(paths.backPath) : null,
     ocr: {
@@ -265,6 +307,10 @@ const insertJpegExif = (jpeg: Buffer, tiff: Buffer): Buffer => {
  * The EXIF segment is inserted into the existing bytes. The image data is
  * copied as is, so dated and undated photos both keep the single JPEG encode
  * of enhancePhoto.
+ *
+ * EXIF has no widely supported way to leave out the day, so a month-only date
+ * is written as the 1st of the month and a year-only date as January 1st, at
+ * 12:00:00. The sidecar's photoDatePrecision tells such a date from a real one.
  *
  * @throws if the buffer is not a JPEG
  */

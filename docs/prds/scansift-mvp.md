@@ -121,15 +121,15 @@ Any stage -> ERROR -> retry or skip
 | ID | Requirement | Status |
 |----|-------------|--------|
 | FR-6.1 | OCR photo backs with Tesseract.js | ✅ Implemented — `extractMetadata` (`src/server/processing/ocr.ts`) runs on fronts and backs when a batch completes |
-| FR-6.2 | Parse date patterns (MM/DD/YYYY, Month Year, etc.) | ✅ Implemented — `chrono-node`; the back's date wins over the front's |
-| FR-6.3 | Write extracted date to EXIF tags and sidecar JSON | ✅ Implemented — EXIF `DateTimeOriginal`/`DateTime` and sidecar `photoDate` (`src/server/processing/organizer.ts`) |
+| FR-6.2 | Parse date patterns (MM/DD/YYYY, Month Year, etc.) | ✅ Implemented — `chrono-node`; the back's date wins over the front's; expressions without a written year are ignored |
+| FR-6.3 | Write extracted date to EXIF tags and sidecar JSON | ✅ Implemented — EXIF `DateTimeOriginal`/`DateTime` and sidecar `photoDate`/`photoDatePrecision` (`src/server/processing/organizer.ts`) |
 | FR-6.4 | Preserve all extracted text even when no date is found | ✅ Implemented — `extractedText` in the sidecar JSON (`organizer.ts`) |
 
 ### FR-7: File Organization
 
 | ID | Requirement | Status |
 |----|-------------|--------|
-| FR-7.1 | Output structure: `processed/YYYY/MM/YYYY-MM-DD_NNN_front.jpg` | ✅ Implemented — `NNN` is per date and continues across batches |
+| FR-7.1 | Output structure: `processed/YYYY/MM/YYYY-MM-DD_NNN_front.jpg` | ✅ Implemented — `NNN` is per date and continues across batches; a month-only date gives `YYYY/MM/YYYY-MM_NNN_front.jpg` |
 | FR-7.2 | Undated photos land in `processed/unknown/` | ✅ Implemented — named `unknown_NNN_{front\|back}.jpg` |
 | FR-7.3 | Sidecar JSON per photo with all metadata | ✅ Implemented — one `.json` per front/back pair |
 | FR-7.4 | SQLite database indexes all scanned photos (Drizzle ORM) | ✅ Implemented — `ScanOrchestrator.completeBatch()` writes `batches`, `photos` and `pairs` rows (`src/server/db/schema.ts`) |
@@ -226,7 +226,12 @@ requirements still need implementation work.
 
 - **OCR (US-3.1, FR-6.1–6.4) reads English only.** `ocr.ts` loads Tesseract's
   `eng` model and parses dates with chrono-node's default (English) parser. If
-  OCR fails for a photo, the photo is saved without a date.
+  OCR fails for a photo, the photo is saved without a date. chrono-node does
+  not parse a bare year ("Summer 1985"), so such photos count as undated.
+- **EXIF dates are always full dates (FR-6.3).** A month-only date ("August
+  1985") is written to EXIF as the 1st of the month at 12:00:00. The sidecar
+  has the date as written (`photoDate: "1985-08"`) and its
+  `photoDatePrecision`.
 - **Auto-deskew (FR-5.2) corrects one angle per detected region.**
   `src/server/processing/deskew.ts` estimates a skew of up to ±10° from each
   crop and the orchestrator passes it to `enhancePhoto` as `rotation`. The

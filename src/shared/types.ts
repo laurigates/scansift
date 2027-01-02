@@ -64,10 +64,16 @@ export interface DetectedPhoto {
   archivalImage?: Buffer;
 }
 
+/** Smallest calendar unit of a photo date that was actually written down. */
+export type DatePrecision = 'day' | 'month' | 'year';
+
 // Photo metadata extracted from OCR
 export interface PhotoMetadata {
   extractedText?: string;
+  /** Local time. Fields below `extractedDatePrecision` are placeholders. */
   extractedDate?: Date;
+  /** Set together with `extractedDate`; a missing value means `day`. */
+  extractedDatePrecision?: DatePrecision;
   confidence: number;
   words?: Array<{ text: string; confidence: number }>;
 }

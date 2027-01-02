@@ -307,6 +307,9 @@ the front's). Photos without a date go to `unknown/`:
 
 `NNN` is per date (or per `unknown/`) and continues across batches. Dated
 photos carry the date in the EXIF `DateTimeOriginal` and `DateTime` tags.
+A month-only date such as "August 1985" gives `1985/08/1985-08_001_front.jpg`
+and `photoDate: "1985-08"`, `photoDatePrecision: "month"` in the sidecar. EXIF
+needs a full date, so there it is the 1st of the month at 12:00:00.
 `BatchResult.outputDirectory` is the `processed/` directory.
 
 ## Configuration

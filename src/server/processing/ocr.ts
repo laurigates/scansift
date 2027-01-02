@@ -8,9 +8,9 @@
  * @module ocr
  */
 
-import { parseDate } from 'chrono-node';
+import { parse } from 'chrono-node';
 import Tesseract from 'tesseract.js';
-import type { PhotoMetadata } from '@/shared/types';
+import type { DatePrecision, PhotoMetadata } from '@/shared/types';
 import { OcrError } from '../errors';
 import { logger } from '../logger';
 
@@ -19,6 +19,43 @@ import { logger } from '../logger';
  * from the aggregated text and word list.
  */
 const MIN_WORD_CONFIDENCE = 30;
+
+/**
+ * Reference dates for chrono-node. Two of them, so that a year taken from the
+ * reference date can be told from one that is in the text.
+ */
+const REFERENCE_DATES = [new Date(2000, 0, 1, 12), new Date(2010, 0, 1, 12)] as const;
+
+/**
+ * Find the first date in `text` whose year is written in the text.
+ *
+ * chrono-node completes partial expressions from a reference date: "June 14"
+ * gets the nearest year and "yesterday" a full date. Such a year says nothing
+ * about the photo, so those expressions are skipped. A missing day or month
+ * is reported through the precision instead, and set to the 1st / January.
+ * chrono-node does not parse a bare year ("1985", "Summer 1985").
+ */
+const findPhotoDate = (text: string): { date: Date; precision: DatePrecision } | undefined => {
+  const [results, others] = REFERENCE_DATES.map((reference) => parse(text, reference));
+  const start = results?.find((result) =>
+    others?.some(
+      (other) =>
+        other.index === result.index && other.start.get('year') === result.start.get('year'),
+    ),
+  )?.start;
+  const year = start?.get('year');
+  if (!start || year == null) {
+    return undefined;
+  }
+
+  if (!start.isCertain('month')) {
+    return { date: new Date(year, 0, 1, 12), precision: 'year' };
+  }
+  if (!start.isCertain('day')) {
+    return { date: new Date(year, (start.get('month') ?? 1) - 1, 1, 12), precision: 'month' };
+  }
+  return { date: start.date(), precision: 'day' };
+};
 
 /**
  * Extract text and date metadata from a photo image buffer.
@@ -30,7 +67,8 @@ const MIN_WORD_CONFIDENCE = 30;
  * hard failures (e.g., corrupt image that Tesseract cannot open).
  *
  * @param image - JPEG or PNG buffer to analyse
- * @returns Resolved PhotoMetadata with extractedText, extractedDate, confidence, words
+ * @returns Resolved PhotoMetadata with extractedText, extractedDate (and its
+ *   precision), confidence, words
  * @throws OcrError if Tesseract cannot process the image at all
  */
 export async function extractMetadata(image: Buffer): Promise<PhotoMetadata> {
@@ -66,11 +104,13 @@ export async function extractMetadata(image: Buffer): Promise<PhotoMetadata> {
       'OCR complete: text extracted',
     );
 
-    // Attempt date extraction via chrono-node
-    const extractedDate = parseDate(extractedText);
+    const photoDate = findPhotoDate(extractedText);
 
-    if (extractedDate) {
-      logger.info({ extractedDate }, 'OCR date extracted');
+    if (photoDate) {
+      logger.info(
+        { extractedDate: photoDate.date, precision: photoDate.precision },
+        'OCR date extracted',
+      );
     }
 
     const result: PhotoMetadata = {
@@ -78,8 +118,9 @@ export async function extractMetadata(image: Buffer): Promise<PhotoMetadata> {
       confidence: data.confidence / 100,
       words,
     };
-    if (extractedDate) {
-      result.extractedDate = extractedDate;
+    if (photoDate) {
+      result.extractedDate = photoDate.date;
+      result.extractedDatePrecision = photoDate.precision;
     }
     return result;
   } catch (error) {
