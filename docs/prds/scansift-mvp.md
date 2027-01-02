@@ -226,13 +226,7 @@ requirements still need implementation work.
 
 - **OCR (US-3.1, FR-6.1–6.4) reads English only.** `ocr.ts` loads Tesseract's
   `eng` model and parses dates with chrono-node's default (English) parser. If
-  OCR fails for a photo, the photo is saved without a date. chrono-node does
-  not parse a bare year ("Summer 1985"), so such photos count as undated. A
-  two-digit year that would lie in the future is read as 19YY.
-- **EXIF dates are always full dates (FR-6.3).** A month-only date ("August
-  1985") is written to EXIF as the 1st of the month at 12:00:00. The sidecar
-  has the date as written (`photoDate: "1985-08"`) and its
-  `photoDatePrecision`.
+  OCR fails for a photo, the photo is saved without a date.
 - **Auto-deskew (FR-5.2) corrects one angle per detected region.**
   `src/server/processing/deskew.ts` estimates a skew of up to ±10° from each
   crop and the orchestrator passes it to `enhancePhoto` as `rotation`. The
@@ -248,14 +242,20 @@ requirements still need implementation work.
   `{outputDirectory}/raw/{scanId}-{front|back}.jpg` (`.png` for a PNG scan),
   not `originals/`. The intent (preserve unprocessed scan) is met; only the
   directory name differs.
-- **PNG archival (FR-5.4) is opt-in and not lossless end to end.** With `ARCHIVE_PNG=true` each photo also gets a `.png` under the same
-  base name, encoded from the enhanced image before JPEG compression. The
-  scan is then requested as PNG if the scanner's capabilities list it, else as
-  JPEG; this has been run against the fake eSCL server only, not a real
-  scanner. `cropPhoto` still encodes each crop as JPEG (quality 92) before
-  enhancement, so the PNG contains that loss. The PNG carries the same EXIF date as the JPEG and is
-  listed in the sidecar (`frontArchival`, `backArchival`), not in the
-  database. JPEG quality is `95` (mozjpeg), not the `92` originally specified —
+- **Partial photo dates (FR-6.2, FR-6.3).** chrono-node does not parse a bare
+  year ("Summer 1985"), so such photos count as undated. A two-digit year that
+  would lie in the future is read as 19YY. EXIF needs a full date, so a
+  month-only date ("August 1985") is written there as the 1st of the month at
+  12:00:00. The sidecar has the date as written (`photoDate: "1985-08"`) and its
+  `photoDatePrecision`.
+- **PNG archival (FR-5.4) is opt-in, and lossless only if the scanner delivers
+  PNG.** With `ARCHIVE_PNG=true` each photo also gets a `.png` under the same
+  base name, encoded from the enhanced image before JPEG compression. The scan
+  is then requested as PNG if the scanner's capabilities list it, else as JPEG.
+  This has been run against the fake eSCL server only, not a real scanner. The
+  PNG carries the same EXIF date as the JPEG and is listed in the sidecar
+  (`frontArchival`, `backArchival`), not in the database. JPEG quality is `95`
+  (mozjpeg), not the `92` originally specified —
   this PRD has been updated to match reality.
 - **`scan:cancel` has no client caller.** The server handler cancels the eSCL
   job and returns the orchestrator to `idle`, but the client has no cancel
